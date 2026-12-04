@@ -1,0 +1,69 @@
+#include "resource.h"
+#include "winres.h"
+#pragma code_page(65001)
+
+IDI_APP_ICON ICON "..\\favicon.ico"
+1 RT_MANIFEST "app.manifest"
+
+IDD_RENAME_PLAYLIST DIALOGEX 0, 0, 220, 80
+STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "重命名播放列表"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT           "播放列表名称：", -1, 12, 12, 90, 12
+    EDITTEXT        IDC_PLAYLIST_NAME_EDIT, 12, 28, 196, 16, ES_AUTOHSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "确定", IDOK, 104, 55, 50, 18
+    PUSHBUTTON      "取消", IDCANCEL, 160, 55, 48, 18
+END
+
+IDD_ABOUT_PLAYER DIALOGEX 0, 0, 250, 305
+STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "关于播放器"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    ICON            IDI_APP_ICON, IDC_ABOUT_ICON, 14, 14, 32, 32
+    LTEXT           "开锁哥17787860873", -1, 56, 15, 178, 14
+    LTEXT           "经典本地音乐播放器", -1, 56, 33, 178, 12
+    LTEXT           "开锁哥17787860873是一款轻巧实用的本地音乐播放器，支持多种音频格式、播放列表、歌词显示、频谱、均衡器和迷你模式，为您提供简洁流畅的音乐播放体验。",
+                    -1, 14, 57, 222, 42
+    LTEXT           "软件版本：1.0.1.0", -1, 14, 109, 220, 12
+    LTEXT           "作者：周师", -1, 14, 127, 220, 12
+    LTEXT           "QQ：471623454", -1, 14, 145, 220, 12
+    CONTROL         "邮箱：zsfks@qq.com", IDC_ABOUT_EMAIL, "Static",
+                    SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 14, 163, 222, 14
+    CONTROL         "官网：https://www.zsfks.top/", IDC_ABOUT_WEBSITE, "Static",
+                    SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 14, 181, 222, 14
+    LTEXT           "快捷键说明：", -1, 14, 207, 220, 12
+    LTEXT           "空格：播放/暂停    Ctrl+S：停止播放    Ctrl+O：添加音乐", -1, 14, 225, 222, 12
+    LTEXT           "Ctrl+←/→：上一首/下一首    Ctrl+↑/↓：音量调节", -1, 14, 241, 222, 12
+    LTEXT           "Ctrl+M：静音/取消静音", -1, 14, 257, 222, 12
+    DEFPUSHBUTTON   "关闭", IDOK, 186, 282, 50, 18
+END
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,1,0
+ PRODUCTVERSION 1,0,1,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "开锁哥17787860873"
+            VALUE "FileDescription", "开锁哥17787860873"
+            VALUE "FileVersion", "1.0.1.0"
+            VALUE "InternalName", "开锁哥17787860873"
+            VALUE "OriginalFilename", "开锁哥17787860873.exe"
+            VALUE "ProductName", "开锁哥17787860873"
+            VALUE "ProductVersion", "1.0.1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

@@ -1,0 +1,50 @@
+# Build outputs
+bin/
+installer/Output/
+obj/
+native/obj/
+publish/
+publish-native/
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.log
+*.tmp
+*.bak
+*.zip
+*.sha256
+
+# Visual Studio and local tooling
+.vs/
+native/.vs/
+*.user
+*.suo
+.trae/
+.screenshots/
+
+# Local-only website and Microsoft Store packaging
+/备案开锁/
+/store/
+
+# Legacy .NET implementation (not part of the native open-source release)
+/MainForm.cs
+/MainForm.Designer.cs
+/Program.cs
+/LockKingPlayer.csproj
+/LockKingPlayer.csproj.user
+/LockKingPlayer.sln
+/Services/
+/Models/
+
+# Local music, lyrics, and test material
+*.mp3
+*.mp2
+*.wav
+*.flac
+*.wma
+*.m4a
+*.aac
+*.ogg
+*.oga
+*.lrc
