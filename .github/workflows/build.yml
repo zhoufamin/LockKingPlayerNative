@@ -69,8 +69,9 @@ jobs:
         run: |
           $path = '.\publish-native\LockKingPlayerSetup_1.0.1.0_x86.exe'
           $setup = Get-Item -LiteralPath $path
-          if ($setup.VersionInfo.FileVersion -ne '1.0.1.0') {
-            throw "安装包版本不是 1.0.1.0：$($setup.VersionInfo.FileVersion)"
+          $fileVersion = $setup.VersionInfo.FileVersion.Trim()
+          if ($fileVersion -ne '1.0.1.0') {
+            throw "安装包版本不是 1.0.1.0：$fileVersion"
           }
           $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -LiteralPath '.\publish-native\LockKingPlayerSetup_1.0.1.0_x86.exe.sha256' -Value "$hash  $($setup.Name)" -Encoding utf8
