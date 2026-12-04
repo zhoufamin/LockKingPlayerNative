@@ -39,7 +39,18 @@ jobs:
 
       - name: Setup Inno Setup
         shell: pwsh
-        run: winget install --id JRSoftware.InnoSetup -e --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $installer
+          $expectedHash = '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732'
+          $actualHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($actualHash -ne $expectedHash) {
+            throw "Inno Setup 安装器哈希不匹配：$actualHash"
+          }
+          $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "Inno Setup 安装失败，退出码 $($install.ExitCode)"
+          }
 
       - name: Build installer
         shell: pwsh
