@@ -61,7 +61,7 @@ using Microsoft::WRL::ComPtr;
 constexpr double HundredNanosecondsPerSecond = 10000000.0;
 constexpr REFERENCE_TIME AudioBufferDuration = 500000;
 constexpr UINT RenderWaitMilliseconds = 100;
-constexpr std::size_t FftSize = 1024;
+constexpr std::size_t FftSize = 2048;
 constexpr std::size_t SpectrumHopSize = FftSize / 2;
 constexpr double Pi = 3.1415926535897932384626433832795;
 constexpr DWORD FirstAudioStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
@@ -515,6 +515,21 @@ struct MediaEnginePlayer::Impl {
         return spectrum_;
     }
 
+    std::array<float, MediaEnginePlayer::WaveformPointCount> GetWaveform() const {
+        std::array<float, MediaEnginePlayer::WaveformPointCount> result{};
+        std::lock_guard<std::mutex> lock(waveformMutex_);
+        // 取最近一个完整 FFT 窗口的采样，等间隔重采样到显示点数。
+        const std::size_t span = FftSize;
+        for (int i = 0; i < MediaEnginePlayer::WaveformPointCount; ++i) {
+            const std::size_t offset = span - 1 -
+                static_cast<std::size_t>(i) * span /
+                static_cast<std::size_t>(MediaEnginePlayer::WaveformPointCount);
+            const std::size_t index = (fftWritePosition_ + FftSize - 1 - offset) % FftSize;
+            result[static_cast<std::size_t>(i)] = fftHistory_[index];
+        }
+        return result;
+    }
+
     void InvalidateAndStop() {
         session_.fetch_add(1, std::memory_order_acq_rel);
         loaded_.store(false, std::memory_order_release);
@@ -600,8 +615,11 @@ struct MediaEnginePlayer::Impl {
         hasTimeline_ = false;
         submittedEndSeconds_ = 0.0;
         appliedDspGeneration_ = 0;
-        fftHistory_.fill(0.0f);
-        fftWritePosition_ = 0;
+        {
+            std::lock_guard<std::mutex> lock(waveformMutex_);
+            fftHistory_.fill(0.0f);
+            fftWritePosition_ = 0;
+        }
         samplesUntilSpectrum_ = SpectrumHopSize;
         ClearSpectrum();
     }
@@ -1000,8 +1018,11 @@ struct MediaEnginePlayer::Impl {
     }
 
     void PushSpectrumSample(float sample) {
-        fftHistory_[fftWritePosition_] = sample;
-        fftWritePosition_ = (fftWritePosition_ + 1) % FftSize;
+        {
+            std::lock_guard<std::mutex> lock(waveformMutex_);
+            fftHistory_[fftWritePosition_] = sample;
+            fftWritePosition_ = (fftWritePosition_ + 1) % FftSize;
+        }
         if (samplesUntilSpectrum_ > 0) {
             --samplesUntilSpectrum_;
         }
@@ -1148,8 +1169,11 @@ struct MediaEnginePlayer::Impl {
         submittedEndSeconds_ = seconds;
         currentTime_.store(seconds, std::memory_order_release);
         appliedDspGeneration_ = 0;
-        fftHistory_.fill(0.0f);
-        fftWritePosition_ = 0;
+        {
+            std::lock_guard<std::mutex> lock(waveformMutex_);
+            fftHistory_.fill(0.0f);
+            fftWritePosition_ = 0;
+        }
         samplesUntilSpectrum_ = SpectrumHopSize;
         ClearSpectrum();
 
@@ -1357,6 +1381,7 @@ struct MediaEnginePlayer::Impl {
     std::array<float, MediaEnginePlayer::EqualizerBandCount> equalizerGains_{};
     mutable std::mutex spectrumMutex_;
     std::array<float, MediaEnginePlayer::SpectrumBandCount> spectrum_{};
+    mutable std::mutex waveformMutex_;
 
     ComPtr<IMFSourceReader> reader_;
     bool oggActive_ = false;
@@ -1545,6 +1570,10 @@ float MediaEnginePlayer::GetEqualizerGain(int band) const {
 
 std::array<float, MediaEnginePlayer::SpectrumBandCount> MediaEnginePlayer::GetSpectrum() const {
     return impl_->GetSpectrum();
+}
+
+std::array<float, MediaEnginePlayer::WaveformPointCount> MediaEnginePlayer::GetWaveform() const {
+    return impl_->GetWaveform();
 }
 
 } // namespace lockking

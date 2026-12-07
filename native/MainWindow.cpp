@@ -4,16 +4,29 @@
 #include <commctrl.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include <winhttp.h>
+#include <winver.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cwchar>
 #include <cwctype>
+#include <deque>
 #include <filesystem>
 #include <initializer_list>
+#include <mutex>
 #include <system_error>
+#include <thread>
+#include <unordered_set>
 
+#include <shobjidl.h>
+#include <wrl/client.h>
+
+#include "AudioConverter.h"
+#include "CoreApi.h"
 #include "MediaEnginePlayer.h"
 #include "SliderControl.h"
 #include "Ui.h"
@@ -28,7 +41,41 @@ constexpr wchar_t PanelWindowClass[] = L"LockKingPlayerNativePanelWindow";
 constexpr UINT WmAppMediaEvent = WM_APP + 1;
 constexpr UINT WmAppClearFocus = WM_APP + 2;
 constexpr UINT WmAppTrayIcon = WM_APP + 3;
+constexpr UINT WmAppConvertProgress = WM_APP + 10;
+constexpr UINT WmAppConvertDone = WM_APP + 11;
+constexpr UINT WmAppMediaLibraryChanged = WM_APP + 20;
+constexpr UINT WmAppApplyMediaLibrary = WM_APP + 21;
+constexpr UINT WmAppMetadataReady = WM_APP + 22;
+constexpr UINT WmAppUpdateAvailable = WM_APP + 23;
+constexpr int IdcUpdateDownload = 9201;
+constexpr int IdcUpdateLater = 9202;
+constexpr int IdcUpdateClose = 9203;
+constexpr wchar_t UpdateButtonPreviousProperty[] = L"LockKingUpdateButtonPreviousProc";
+constexpr wchar_t UpdateButtonHoverProperty[] = L"LockKingUpdateButtonHover";
 constexpr int SeekRange = 1000;
+
+// 不区分大小写的子串包含判断（用于播放列表搜索）。
+bool ContainsIgnoreCase(const std::wstring& text, const std::wstring& query) {
+    if (query.empty()) {
+        return false;
+    }
+    std::wstring haystack = text;
+    std::wstring needle = query;
+    std::transform(haystack.begin(), haystack.end(), haystack.begin(),
+        [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+    std::transform(needle.begin(), needle.end(), needle.begin(),
+        [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+    return haystack.find(needle) != std::wstring::npos;
+}
+// 视觉效果使用的伪随机数（0..1），同一输入结果稳定。
+float VisualHash(int value, int seed) {
+    std::uint32_t hash = static_cast<std::uint32_t>(value) * 374761393u +
+        static_cast<std::uint32_t>(seed) * 668265263u;
+    hash = (hash ^ (hash >> 13)) * 1274126177u;
+    hash ^= hash >> 16;
+    return static_cast<float>(hash & 0xFFFFu) / 65535.0f;
+}
+
 constexpr COLORREF ChromeColor = RGB(7, 30, 52);
 constexpr COLORREF TitleIconColor = RGB(102, 220, 255);
 constexpr COLORREF PanelColor = RGB(10, 36, 59);
@@ -116,7 +163,7 @@ HWND CreateOwnerButton(HWND parent, int id, const wchar_t* text, HFONT font, boo
         style |= WS_TABSTOP;
     }
     HWND button = CreateWindowExW(0, WC_BUTTONW, text, style, 0, 0, 0, 0, parent,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), AppInstance(), nullptr);
     if (button != nullptr) {
         SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
     }
@@ -159,6 +206,13 @@ void UseHandCursorForCombo(HWND combo) {
     EnumChildWindows(combo, ComboChildCursorEnum, 0);
 }
 
+// 所有弹窗统一使用播放器图标，避免标题栏显示系统默认图标。
+void ApplyPlayerDialogIcon(HWND dialog) {
+    const HICON icon = LoadIconW(AppInstance(), MAKEINTRESOURCEW(IDI_APP_ICON));
+    SendMessageW(dialog, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+    SendMessageW(dialog, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+}
+
 std::wstring TrimmedCopy(const std::wstring& value) {
     const auto notSpace = [](wchar_t character) {
         return std::iswspace(character) == 0;
@@ -175,6 +229,7 @@ INT_PTR CALLBACK RenamePlaylistDialogProc(HWND dialog, UINT message, WPARAM wPar
     switch (message) {
     case WM_INITDIALOG: {
         SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+        ApplyPlayerDialogIcon(dialog);
         const auto* name = reinterpret_cast<const std::wstring*>(lParam);
         SetDlgItemTextW(dialog, IDC_PLAYLIST_NAME_EDIT, name->c_str());
         SendDlgItemMessageW(dialog, IDC_PLAYLIST_NAME_EDIT, EM_LIMITTEXT, 128, 0);
@@ -214,7 +269,7 @@ INT_PTR CALLBACK RenamePlaylistDialogProc(HWND dialog, UINT message, WPARAM wPar
 INT_PTR CALLBACK AboutDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_INITDIALOG: {
-        const HICON icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+        const HICON icon = LoadIconW(AppInstance(), MAKEINTRESOURCEW(IDI_APP_ICON));
         SendMessageW(dialog, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
         SendMessageW(dialog, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
         SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_WEBSITE));
@@ -237,7 +292,7 @@ INT_PTR CALLBACK AboutDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARA
         if (HIWORD(wParam) == STN_CLICKED &&
             (LOWORD(wParam) == IDC_ABOUT_WEBSITE || LOWORD(wParam) == IDC_ABOUT_EMAIL)) {
             const wchar_t* target = LOWORD(wParam) == IDC_ABOUT_WEBSITE ?
-                L"https://www.zsfks.top/" : L"mailto:zsfks@qq.com";
+                L"https://www.zsfks.top/player.php" : L"mailto:zsfks@qq.com";
             SetFocus(GetDlgItem(dialog, IDOK));
             ShellExecuteW(dialog, L"open", target, nullptr, nullptr, SW_SHOWNORMAL);
             return TRUE;
@@ -254,13 +309,1108 @@ INT_PTR CALLBACK AboutDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARA
     return FALSE;
 }
 
+// ---------------- 格式转换对话框 ----------------
+
+struct ConvertDialogContext {
+    std::vector<std::wstring> inputFiles;
+    ConvertFormat format = ConvertFormat::Mp3;
+    std::wstring outputFolder;
+    bool openFolderWhenDone = true;
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> running{false};
+    std::atomic<bool> finished{false};
+    std::mutex mutex;
+    int successCount = 0;
+    int failCount = 0;
+    int currentIndex = 0;
+    std::wstring currentFile;
+    std::wstring lastError;
+    std::thread worker;
+    HWND dialog = nullptr;
+};
+
+bool PickConvertFolder(HWND owner, std::wstring& folder) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IFileOpenDialog> dialog;
+    const HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog));
+    if (FAILED(hr) || dialog == nullptr) {
+        return false;
+    }
+    dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dialog->SetTitle(L"选择输出文件夹");
+    if (!folder.empty()) {
+        ComPtr<IShellItem> shellFolder;
+        if (SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr,
+                IID_PPV_ARGS(&shellFolder)))) {
+            dialog->SetFolder(shellFolder.Get());
+        }
+    }
+    if (FAILED(dialog->Show(owner))) {
+        return false;
+    }
+    ComPtr<IShellItem> item;
+    if (FAILED(dialog->GetResult(&item)) || item == nullptr) {
+        return false;
+    }
+    PWSTR path = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || path == nullptr) {
+        return false;
+    }
+    folder = path;
+    CoTaskMemFree(path);
+    return true;
+}
+
+std::wstring BuildConvertOutputPath(const std::wstring& input,
+                                    const std::wstring& folder,
+                                    const std::wstring& ext) {
+    namespace fs = std::filesystem;
+    const fs::path inputPath(input);
+    fs::path output = fs::path(folder) / (inputPath.stem().wstring() + L"." + ext);
+    // 避免输出路径与源文件相同而覆盖源文件。
+    std::error_code ec;
+    if (output.lexically_normal() == inputPath.lexically_normal() ||
+        (fs::exists(output, ec) && fs::exists(inputPath, ec) &&
+         fs::equivalent(output, inputPath, ec))) {
+        output = fs::path(folder) / (inputPath.stem().wstring() + L"_转换." + ext);
+    }
+    return output.wstring();
+}
+
+void ConvertWorker(ConvertDialogContext* ctx) {
+    const HRESULT comInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool comInitialized = SUCCEEDED(comInit);
+
+    int success = 0;
+    int fail = 0;
+    std::wstring lastError;
+    const int total = static_cast<int>(ctx->inputFiles.size());
+    int lastOverallPercent = -1;
+
+    for (int i = 0; i < total; ++i) {
+        if (ctx->cancel.load()) {
+            break;
+        }
+        const std::wstring& input = ctx->inputFiles[static_cast<std::size_t>(i)];
+        const std::wstring ext = ConvertExtension(ctx->format);
+        const std::wstring output = BuildConvertOutputPath(input, ctx->outputFolder, ext);
+
+        namespace fs = std::filesystem;
+        const std::wstring display = fs::path(input).filename().wstring();
+        {
+            std::lock_guard<std::mutex> lock(ctx->mutex);
+            ctx->currentIndex = i + 1;
+            ctx->currentFile = display;
+        }
+        PostMessageW(ctx->dialog, WmAppConvertProgress, 0, 0);
+
+        std::wstring error;
+        const bool ok = ConvertAudioFile(input, output, ctx->format, ctx->cancel,
+            [&](double fileProgress) {
+                if (ctx->cancel.load()) {
+                    return;
+                }
+                const double overall = (static_cast<double>(i) + fileProgress) /
+                    static_cast<double>(total);
+                const int percent = std::clamp(static_cast<int>(overall * 100.0), 0, 100);
+                if (percent != lastOverallPercent) {
+                    lastOverallPercent = percent;
+                    PostMessageW(ctx->dialog, WmAppConvertProgress, percent, 0);
+                }
+            }, error);
+        if (ok) {
+            ++success;
+        } else {
+            ++fail;
+            if (!error.empty() && error != L"已取消") {
+                lastError = error;
+            }
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(ctx->mutex);
+        ctx->successCount = success;
+        ctx->failCount = fail;
+        ctx->lastError = lastError;
+    }
+    ctx->running.store(false);
+    PostMessageW(ctx->dialog, WmAppConvertDone, 0, 0);
+
+    if (comInitialized) {
+        CoUninitialize();
+    }
+}
+
+INT_PTR CALLBACK ConvertDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<ConvertDialogContext*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    switch (message) {
+    case WM_INITDIALOG: {
+        ctx = reinterpret_cast<ConvertDialogContext*>(lParam);
+        SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+        ctx->dialog = dialog;
+        const HICON icon = LoadIconW(AppInstance(), MAKEINTRESOURCEW(IDI_APP_ICON));
+        SendMessageW(dialog, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+        SendMessageW(dialog, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+
+        const HWND list = GetDlgItem(dialog, IDC_CONVERT_FILE_LIST);
+        namespace fs = std::filesystem;
+        for (const auto& file : ctx->inputFiles) {
+            const std::wstring display = fs::path(file).filename().wstring();
+            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(display.c_str()));
+        }
+
+        const HWND combo = GetDlgItem(dialog, IDC_CONVERT_FORMAT_COMBO);
+        int selected = 0;
+        int index = 0;
+        for (const auto& info : ConvertFormatList()) {
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(info.displayName));
+            if (info.format == ctx->format) {
+                selected = index;
+            }
+            ++index;
+        }
+        SendMessageW(combo, CB_SETCURSEL, selected, 0);
+
+        SetDlgItemTextW(dialog, IDC_CONVERT_FOLDER_EDIT, ctx->outputFolder.c_str());
+        SendMessageW(GetDlgItem(dialog, IDC_CONVERT_OPEN_FOLDER_CHK), BM_SETCHECK, BST_CHECKED, 0);
+
+        SendMessageW(GetDlgItem(dialog, IDC_CONVERT_PROGRESS), PBM_SETRANGE, 0, MAKELPARAM(0, 100));
+        SendMessageW(GetDlgItem(dialog, IDC_CONVERT_PROGRESS), PBM_SETPOS, 0, 0);
+
+        std::wstring status = L"就绪：共 " + std::to_wstring(ctx->inputFiles.size()) + L" 首待转换";
+        SetDlgItemTextW(dialog, IDC_CONVERT_STATUS_TEXT, status.c_str());
+        return FALSE;
+    }
+    case WM_MOVING:
+        ui::SnapRectToPlayerWindows(dialog, reinterpret_cast<RECT*>(lParam));
+        return TRUE;
+    case WM_COMMAND: {
+        const int id = LOWORD(wParam);
+        if (id == IDC_CONVERT_BROWSE_BTN) {
+            std::wstring folder;
+            const int length = GetWindowTextLengthW(GetDlgItem(dialog, IDC_CONVERT_FOLDER_EDIT));
+            std::vector<wchar_t> buffer(static_cast<std::size_t>(length) + 1, L'\0');
+            GetDlgItemTextW(dialog, IDC_CONVERT_FOLDER_EDIT, buffer.data(),
+                static_cast<int>(buffer.size()));
+            folder = buffer.data();
+            if (PickConvertFolder(dialog, folder)) {
+                SetDlgItemTextW(dialog, IDC_CONVERT_FOLDER_EDIT, folder.c_str());
+            }
+            return TRUE;
+        }
+        if (id == IDOK) {
+            if (ctx->finished.load()) {
+                EndDialog(dialog, IDOK);
+                return TRUE;
+            }
+            if (ctx->running.load()) {
+                return TRUE;
+            }
+            const int length = GetWindowTextLengthW(GetDlgItem(dialog, IDC_CONVERT_FOLDER_EDIT));
+            std::vector<wchar_t> buffer(static_cast<std::size_t>(length) + 1, L'\0');
+            GetDlgItemTextW(dialog, IDC_CONVERT_FOLDER_EDIT, buffer.data(),
+                static_cast<int>(buffer.size()));
+            std::wstring folder = TrimmedCopy(buffer.data());
+            if (folder.empty()) {
+                MessageBoxW(dialog, L"请选择输出文件夹。", L"格式转换", MB_OK | MB_ICONWARNING);
+                SetFocus(GetDlgItem(dialog, IDC_CONVERT_FOLDER_EDIT));
+                return TRUE;
+            }
+            if (!CreateDirectoryW(folder.c_str(), nullptr) &&
+                GetLastError() != ERROR_ALREADY_EXISTS) {
+                MessageBoxW(dialog, L"无法创建输出文件夹，请检查路径是否正确。",
+                    L"格式转换", MB_OK | MB_ICONWARNING);
+                SetFocus(GetDlgItem(dialog, IDC_CONVERT_FOLDER_EDIT));
+                return TRUE;
+            }
+
+            const int comboSel = static_cast<int>(SendMessageW(
+                GetDlgItem(dialog, IDC_CONVERT_FORMAT_COMBO), CB_GETCURSEL, 0, 0));
+            const auto& formats = ConvertFormatList();
+            if (comboSel < 0 || comboSel >= static_cast<int>(formats.size())) {
+                MessageBoxW(dialog, L"请选择输出格式。", L"格式转换", MB_OK | MB_ICONWARNING);
+                return TRUE;
+            }
+            ctx->format = formats[static_cast<std::size_t>(comboSel)].format;
+            ctx->outputFolder = folder;
+            ctx->openFolderWhenDone = SendMessageW(GetDlgItem(dialog, IDC_CONVERT_OPEN_FOLDER_CHK),
+                BM_GETCHECK, 0, 0) == BST_CHECKED;
+
+            ctx->cancel.store(false);
+            ctx->running.store(true);
+            EnableWindow(GetDlgItem(dialog, IDC_CONVERT_FORMAT_COMBO), FALSE);
+            EnableWindow(GetDlgItem(dialog, IDC_CONVERT_FOLDER_EDIT), FALSE);
+            EnableWindow(GetDlgItem(dialog, IDC_CONVERT_BROWSE_BTN), FALSE);
+            EnableWindow(GetDlgItem(dialog, IDC_CONVERT_OPEN_FOLDER_CHK), FALSE);
+            EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
+            SetDlgItemTextW(dialog, IDC_CONVERT_STATUS_TEXT, L"正在转换，请稍候...");
+            ctx->worker = std::thread(ConvertWorker, ctx);
+            return TRUE;
+        }
+        if (id == IDCANCEL) {
+            if (ctx->running.load()) {
+                ctx->cancel.store(true);
+                SetDlgItemTextW(dialog, IDC_CONVERT_STATUS_TEXT, L"正在取消，请稍候...");
+                EnableWindow(GetDlgItem(dialog, IDCANCEL), FALSE);
+                return TRUE;
+            }
+            ctx->cancel.store(true);
+            if (ctx->worker.joinable()) {
+                ctx->worker.join();
+            }
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    }
+    case WmAppConvertProgress: {
+        const int percent = static_cast<int>(wParam);
+        if (percent >= 0) {
+            SendMessageW(GetDlgItem(dialog, IDC_CONVERT_PROGRESS), PBM_SETPOS, percent, 0);
+        }
+        std::wstring current;
+        int currentIndex = 0;
+        int total = 0;
+        {
+            std::lock_guard<std::mutex> lock(ctx->mutex);
+            current = ctx->currentFile;
+            currentIndex = ctx->currentIndex;
+            total = static_cast<int>(ctx->inputFiles.size());
+        }
+        std::wstring status = L"正在转换 " + std::to_wstring(currentIndex) + L"/" +
+            std::to_wstring(total) + L"：" + current;
+        if (percent > 0) {
+            status += L"  " + std::to_wstring(percent) + L"%";
+        }
+        SetDlgItemTextW(dialog, IDC_CONVERT_STATUS_TEXT, status.c_str());
+        return TRUE;
+    }
+    case WmAppConvertDone: {
+        ctx->running.store(false);
+        ctx->finished.store(true);
+        if (ctx->worker.joinable()) {
+            ctx->worker.join();
+        }
+        int success = 0;
+        int fail = 0;
+        std::wstring lastError;
+        {
+            std::lock_guard<std::mutex> lock(ctx->mutex);
+            success = ctx->successCount;
+            fail = ctx->failCount;
+            lastError = ctx->lastError;
+        }
+        SendMessageW(GetDlgItem(dialog, IDC_CONVERT_PROGRESS), PBM_SETPOS, 100, 0);
+        std::wstring status = L"转换完成：成功 " + std::to_wstring(success) +
+            L" 首，失败 " + std::to_wstring(fail) + L" 首";
+        if (fail > 0 && !lastError.empty()) {
+            status += L"（" + lastError + L"）";
+        }
+        SetDlgItemTextW(dialog, IDC_CONVERT_STATUS_TEXT, status.c_str());
+        SetDlgItemTextW(dialog, IDOK, L"关闭");
+        EnableWindow(GetDlgItem(dialog, IDOK), TRUE);
+        EnableWindow(GetDlgItem(dialog, IDCANCEL), TRUE);
+        if (ctx->openFolderWhenDone && success > 0 && !ctx->outputFolder.empty()) {
+            ShellExecuteW(dialog, L"open", ctx->outputFolder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        return TRUE;
+    }
+    case WM_CLOSE: {
+        ctx->cancel.store(true);
+        if (ctx->worker.joinable()) {
+            ctx->worker.join();
+        }
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+    }
+    return FALSE;
+}
+
 } // namespace
+
+// 单个后台线程串行读取媒体元数据，避免切换列表时在 UI 线程逐个打开文件。
+// 队列和结果只保存路径与值对象；曲目指针、播放列表和设置始终留在 UI 线程。
+class MetadataWorker {
+public:
+    struct Result {
+        std::wstring path;
+        MediaMetadata metadata;
+    };
+
+    explicit MetadataWorker(HWND window)
+        : window_(window), worker_(&MetadataWorker::Run, this) {
+    }
+
+    ~MetadataWorker() {
+        Stop();
+    }
+
+    void RequestBatch(const std::vector<std::wstring>& paths) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stopping_) {
+                return;
+            }
+            for (const std::wstring& path : paths) {
+                if (pendingPaths_.find(path) == pendingPaths_.end()) {
+                    pendingPaths_.insert(path);
+                    requests_.push_back(path);
+                }
+            }
+        }
+        condition_.notify_one();
+    }
+
+    std::vector<Result> DrainResults() {
+        std::vector<Result> drained;
+        std::lock_guard<std::mutex> lock(mutex_);
+        notificationPending_ = false;
+        for (const Result& result : results_) {
+            pendingPaths_.erase(result.path);
+        }
+        drained.swap(results_);
+        return drained;
+    }
+
+    void Stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            requests_.clear();
+        }
+        condition_.notify_all();
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+    }
+
+private:
+    void Run() {
+        const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        for (;;) {
+            std::wstring path;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                condition_.wait(lock, [this] { return stopping_ || !requests_.empty(); });
+                if (stopping_) {
+                    break;
+                }
+                path = std::move(requests_.front());
+                requests_.pop_front();
+            }
+
+            MediaMetadata metadata = MediaEnginePlayer::QueryMetadata(path);
+            bool notify = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (stopping_) {
+                    break;
+                }
+                results_.push_back(Result{ std::move(path), std::move(metadata) });
+                // 当前批次读取完成后统一通知，避免首次打开列表时逐首重绘造成抖动。
+                if (!notificationPending_ && requests_.empty()) {
+                    notificationPending_ = true;
+                    notify = true;
+                }
+            }
+            if (notify && !PostMessageW(window_, WmAppMetadataReady, 0, 0)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                notificationPending_ = false;
+            }
+        }
+        if (SUCCEEDED(comResult)) {
+            CoUninitialize();
+        }
+    }
+
+    HWND window_ = nullptr;
+    std::thread worker_;
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    std::deque<std::wstring> requests_;
+    std::vector<Result> results_;
+    std::unordered_set<std::wstring> pendingPaths_;
+    bool notificationPending_ = false;
+    bool stopping_ = false;
+};
+
+// 启动后后台读取官网版本号；只回传“确有更高版本”的结果，不下载任何文件。
+class UpdateChecker {
+public:
+    struct Result {
+        std::wstring current;
+        std::wstring latest;
+    };
+
+    explicit UpdateChecker(HWND window)
+        : window_(window), worker_(&UpdateChecker::Run, this) {
+    }
+
+    ~UpdateChecker() {
+        Stop();
+    }
+
+    Result GetResult() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return result_;
+    }
+
+    void Stop() {
+        stopping_.store(true, std::memory_order_release);
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+    }
+
+private:
+    using Version = std::array<int, 4>;
+
+    struct HttpHandle {
+        HINTERNET handle = nullptr;
+        ~HttpHandle() {
+            if (handle != nullptr) {
+                WinHttpCloseHandle(handle);
+            }
+        }
+    };
+
+    static bool ReadCurrentVersion(Version& version) {
+        wchar_t fileName[MAX_PATH]{};
+        if (GetModuleFileNameW(nullptr, fileName, static_cast<DWORD>(std::size(fileName))) == 0) {
+            return false;
+        }
+        DWORD ignored = 0;
+        const DWORD size = GetFileVersionInfoSizeW(fileName, &ignored);
+        if (size == 0) {
+            return false;
+        }
+        std::vector<unsigned char> data(size);
+        if (!GetFileVersionInfoW(fileName, 0, size, data.data())) {
+            return false;
+        }
+        VS_FIXEDFILEINFO* fixedInfo = nullptr;
+        UINT fixedSize = 0;
+        if (!VerQueryValueW(data.data(), L"\\", reinterpret_cast<LPVOID*>(&fixedInfo), &fixedSize) ||
+            fixedInfo == nullptr || fixedSize < sizeof(VS_FIXEDFILEINFO) ||
+            fixedInfo->dwSignature != 0xFEEF04BD) {
+            return false;
+        }
+        version = Version{
+            static_cast<int>(HIWORD(fixedInfo->dwFileVersionMS)),
+            static_cast<int>(LOWORD(fixedInfo->dwFileVersionMS)),
+            static_cast<int>(HIWORD(fixedInfo->dwFileVersionLS)),
+            static_cast<int>(LOWORD(fixedInfo->dwFileVersionLS))
+        };
+        return true;
+    }
+
+    static std::wstring VersionText(const Version& version) {
+        return std::to_wstring(version[0]) + L"." + std::to_wstring(version[1]) + L"." +
+            std::to_wstring(version[2]) + L"." + std::to_wstring(version[3]);
+    }
+
+    static bool ParseVersion(const std::string& text, Version& version) {
+        const auto space = [](char c) {
+            return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
+        };
+        std::size_t first = 0;
+        std::size_t last = text.size();
+        while (first < last && space(text[first])) {
+            ++first;
+        }
+        while (last > first && space(text[last - 1])) {
+            --last;
+        }
+        std::size_t position = first;
+        for (int index = 0; index < 4; ++index) {
+            int value = 0;
+            int digits = 0;
+            while (position < last && text[position] >= '0' && text[position] <= '9') {
+                if (++digits > 5) {
+                    return false;
+                }
+                value = value * 10 + (text[position] - '0');
+                ++position;
+            }
+            if (digits == 0 || value > 65535) {
+                return false;
+            }
+            version[static_cast<std::size_t>(index)] = value;
+            if (index < 3) {
+                if (position >= last || text[position] != '.') {
+                    return false;
+                }
+                ++position;
+            }
+        }
+        return position == last;
+    }
+
+    static bool FetchRemoteVersion(Version& latest) {
+        constexpr wchar_t UpdateUrl[] = L"https://www.zsfks.top/downloads/player-version.txt";
+        URL_COMPONENTS parts{ sizeof(parts) };
+        wchar_t host[256]{};
+        wchar_t path[2048]{};
+        wchar_t extra[512]{};
+        parts.lpszHostName = host;
+        parts.dwHostNameLength = static_cast<DWORD>(std::size(host));
+        parts.lpszUrlPath = path;
+        parts.dwUrlPathLength = static_cast<DWORD>(std::size(path));
+        parts.lpszExtraInfo = extra;
+        parts.dwExtraInfoLength = static_cast<DWORD>(std::size(extra));
+        if (!WinHttpCrackUrl(UpdateUrl, 0, 0, &parts) ||
+            (parts.nScheme != INTERNET_SCHEME_HTTPS && parts.nScheme != INTERNET_SCHEME_HTTP)) {
+            return false;
+        }
+
+        HttpHandle session;
+        session.handle = WinHttpOpen(L"LockKingPlayer/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (session.handle == nullptr ||
+            !WinHttpSetTimeouts(session.handle, 1500, 1500, 1500, 1500)) {
+            return false;
+        }
+        // 优先使用 TLS 1.2；旧系统不支持该选项时保留系统默认安全协议。
+        DWORD secureProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+        WinHttpSetOption(session.handle, WINHTTP_OPTION_SECURE_PROTOCOLS,
+            &secureProtocols, sizeof(secureProtocols));
+
+        HttpHandle connection;
+        connection.handle = WinHttpConnect(session.handle, host, parts.nPort, 0);
+        if (connection.handle == nullptr) {
+            return false;
+        }
+        std::wstring target = parts.lpszUrlPath != nullptr ? parts.lpszUrlPath : L"/";
+        if (parts.lpszExtraInfo != nullptr) {
+            target += parts.lpszExtraInfo;
+        }
+        target += target.find(L'?') == std::wstring::npos ? L"?t=" : L"&t=";
+        target += std::to_wstring(GetTickCount64());
+        const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+        HttpHandle request;
+        request.handle = WinHttpOpenRequest(connection.handle, L"GET", target.c_str(), nullptr,
+            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (request.handle == nullptr) {
+            return false;
+        }
+        WinHttpAddRequestHeaders(request.handle, L"Cache-Control: no-cache\r\nPragma: no-cache",
+            static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD);
+        if (!WinHttpSendRequest(request.handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+            !WinHttpReceiveResponse(request.handle, nullptr)) {
+            return false;
+        }
+        DWORD status = 0;
+        DWORD statusSize = sizeof(status);
+        if (!WinHttpQueryHeaders(request.handle,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX) ||
+            status != 200) {
+            return false;
+        }
+
+        std::string body;
+        for (;;) {
+            DWORD available = 0;
+            if (!WinHttpQueryDataAvailable(request.handle, &available)) {
+                return false;
+            }
+            if (available == 0) {
+                break;
+            }
+            if (available > 4096 || body.size() + available > 4096) {
+                return false;
+            }
+            std::string chunk(available, '\0');
+            DWORD read = 0;
+            if (!WinHttpReadData(request.handle, chunk.data(), available, &read)) {
+                return false;
+            }
+            if (read == 0) {
+                break;
+            }
+            body.append(chunk.data(), read);
+        }
+        return ParseVersion(body, latest);
+    }
+
+    void Run() {
+        Version current{};
+        Version latest{};
+        if (!ReadCurrentVersion(current) || !FetchRemoteVersion(latest) ||
+            !(latest > current) || stopping_.load(std::memory_order_acquire)) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            result_ = Result{ VersionText(current), VersionText(latest) };
+        }
+        if (!stopping_.load(std::memory_order_acquire)) {
+            PostMessageW(window_, WmAppUpdateAvailable, 0, 0);
+        }
+    }
+
+    HWND window_ = nullptr;
+    std::thread worker_;
+    std::atomic<bool> stopping_{ false };
+    mutable std::mutex mutex_;
+    Result result_;
+};
+
+// 与播放器一致的深色升级提示；确认结果只由调用方用于打开下载页。
+class UpdatePromptWindow {
+public:
+    static bool ShowModal(HWND owner, const UpdateChecker::Result& versions) {
+        UpdatePromptWindow prompt(owner, versions);
+        return prompt.Run();
+    }
+
+private:
+    UpdatePromptWindow(HWND owner, const UpdateChecker::Result& versions)
+        : owner_(owner), versions_(versions), previousActive_(GetActiveWindow()), previousFocus_(GetFocus()) {
+    }
+
+    ~UpdatePromptWindow() {
+        DeleteFonts();
+    }
+
+    static const wchar_t* ClassName() {
+        return L"LockKingUpdatePromptWindow";
+    }
+
+    int S(int value) const {
+        return ui::Scale(value, dpi_);
+    }
+
+    static LRESULT CALLBACK ButtonProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        const auto previous = reinterpret_cast<WNDPROC>(GetPropW(hwnd, UpdateButtonPreviousProperty));
+        if (message == WM_MOUSEMOVE) {
+            if (GetPropW(hwnd, UpdateButtonHoverProperty) == nullptr) {
+                SetPropW(hwnd, UpdateButtonHoverProperty, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            TRACKMOUSEEVENT tracking{ sizeof(tracking), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tracking);
+        } else if (message == WM_MOUSELEAVE || message == WM_CAPTURECHANGED) {
+            RemovePropW(hwnd, UpdateButtonHoverProperty);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (message == WM_SETCURSOR && IsWindowEnabled(hwnd)) {
+            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            return TRUE;
+        }
+        if (message == WM_NCDESTROY) {
+            RemovePropW(hwnd, UpdateButtonHoverProperty);
+            RemovePropW(hwnd, UpdateButtonPreviousProperty);
+            if (previous != nullptr) {
+                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(previous));
+            }
+        }
+        return previous != nullptr ? CallWindowProcW(previous, hwnd, message, wParam, lParam)
+            : DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    static void SubclassButton(HWND button) {
+        const LONG_PTR previous = GetWindowLongPtrW(button, GWLP_WNDPROC);
+        SetPropW(button, UpdateButtonPreviousProperty, reinterpret_cast<HANDLE>(previous));
+        SetWindowLongPtrW(button, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&ButtonProc));
+    }
+
+    static void RoundWindow(HWND window, int radius) {
+        RECT rect{};
+        GetClientRect(window, &rect);
+        HRGN region = CreateRoundRectRgn(rect.left, rect.top, rect.right + 1, rect.bottom + 1, radius, radius);
+        if (region != nullptr && !SetWindowRgn(window, region, TRUE)) {
+            DeleteObject(region);
+        }
+    }
+
+    void DeleteFonts() {
+        HFONT* fonts[] = { &titleFont_, &normalFont_, &versionFont_, &buttonFont_, &smallFont_ };
+        for (HFONT* font : fonts) {
+            if (*font != nullptr) {
+                DeleteObject(*font);
+                *font = nullptr;
+            }
+        }
+    }
+
+    void CreateFonts() {
+        DeleteFonts();
+        titleFont_ = ui::CreateUiFont(dpi_, 16, FW_BOLD);
+        normalFont_ = ui::CreateUiFont(dpi_, 9, FW_NORMAL);
+        versionFont_ = ui::CreateUiFont(dpi_, 10, FW_SEMIBOLD);
+        buttonFont_ = ui::CreateUiFont(dpi_, 9, FW_SEMIBOLD);
+        smallFont_ = ui::CreateUiFont(dpi_, 8, FW_NORMAL);
+        const HWND buttons[] = { downloadButton_, laterButton_, closeButton_ };
+        for (HWND button : buttons) {
+            if (button != nullptr) {
+                SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(buttonFont_), TRUE);
+            }
+        }
+    }
+
+    void Layout() {
+        if (hwnd_ == nullptr) {
+            return;
+        }
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        const int margin = S(16);
+        const int gap = S(10);
+        const int buttonY = S(150);
+        const int buttonWidth = (client.right - margin * 2 - gap) / 2;
+        MoveControl(downloadButton_, margin, buttonY, buttonWidth, S(30));
+        MoveControl(laterButton_, margin + buttonWidth + gap, buttonY, buttonWidth, S(30));
+        MoveControl(closeButton_, client.right - S(34), S(10), S(20), S(20));
+        RoundWindow(hwnd_, S(28));
+        RoundWindow(downloadButton_, S(14));
+        RoundWindow(laterButton_, S(14));
+        RoundWindow(closeButton_, S(12));
+    }
+
+    bool OnCreate() {
+        dpi_ = GetSystemDpiSafe();
+        CreateFonts();
+        downloadButton_ = CreateOwnerButton(hwnd_, IdcUpdateDownload, L"前往下载", buttonFont_);
+        laterButton_ = CreateOwnerButton(hwnd_, IdcUpdateLater, L"稍后再说", buttonFont_);
+        closeButton_ = CreateOwnerButton(hwnd_, IdcUpdateClose, L"×", buttonFont_, false);
+        if (downloadButton_ == nullptr || laterButton_ == nullptr || closeButton_ == nullptr) {
+            return false;
+        }
+        SubclassButton(downloadButton_);
+        SubclassButton(laterButton_);
+        SubclassButton(closeButton_);
+        ApplyPlayerDialogIcon(hwnd_);
+        Layout();
+        return true;
+    }
+
+    void DrawButton(const DRAWITEMSTRUCT& item) const {
+        const RECT rect = item.rcItem;
+        const bool hovered = GetPropW(item.hwndItem, UpdateButtonHoverProperty) != nullptr;
+        const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+        const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        const bool primary = item.CtlID == IdcUpdateDownload;
+        const bool close = item.CtlID == IdcUpdateClose;
+        COLORREF start = primary ? RGB(26, 95, 208) : RGB(20, 49, 70);
+        COLORREF end = primary ? RGB(47, 170, 234) : start;
+        if (close) {
+            start = end = hovered ? RGB(174, 61, 76) : RGB(12, 33, 50);
+        } else if (pressed) {
+            start = primary ? RGB(19, 72, 159) : RGB(13, 35, 53);
+            end = primary ? RGB(31, 126, 185) : start;
+        } else if (hovered) {
+            start = primary ? RGB(43, 119, 231) : RGB(29, 66, 91);
+            end = primary ? RGB(65, 190, 245) : start;
+        }
+        if (primary) {
+            ui::FillGradient(item.hDC, rect, start, end, false);
+        } else {
+            const HBRUSH brush = CreateSolidBrush(start);
+            FillRect(item.hDC, &rect, brush);
+            DeleteObject(brush);
+        }
+        const HPEN border = CreatePen(PS_SOLID, S(1),
+            primary ? RGB(94, 194, 245) : (close ? RGB(70, 91, 107) : RGB(65, 101, 128)));
+        const HGDIOBJ oldPen = SelectObject(item.hDC, border);
+        const HGDIOBJ oldBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
+        RoundRect(item.hDC, rect.left, rect.top, rect.right, rect.bottom, S(close ? 12 : 14), S(close ? 12 : 14));
+        SelectObject(item.hDC, oldBrush);
+        SelectObject(item.hDC, oldPen);
+        DeleteObject(border);
+
+        wchar_t text[64]{};
+        GetWindowTextW(item.hwndItem, text, static_cast<int>(std::size(text)));
+        const HFONT font = reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
+        ui::DrawText(item.hDC, text, font != nullptr ? font : buttonFont_, rect,
+            close ? RGB(198, 216, 229) : RGB(245, 251, 255),
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        if (focused) {
+            RECT focusRect = rect;
+            InflateRect(&focusRect, -S(4), -S(4));
+            const HPEN focusPen = CreatePen(PS_SOLID, S(1), RGB(176, 226, 255));
+            const HGDIOBJ oldFocusPen = SelectObject(item.hDC, focusPen);
+            const HGDIOBJ oldFocusBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
+            RoundRect(item.hDC, focusRect.left, focusRect.top, focusRect.right, focusRect.bottom,
+                S(close ? 10 : 12), S(close ? 10 : 12));
+            SelectObject(item.hDC, oldFocusBrush);
+            SelectObject(item.hDC, oldFocusPen);
+            DeleteObject(focusPen);
+        }
+    }
+
+    void Paint() {
+        PAINTSTRUCT paint{};
+        const HDC dc = BeginPaint(hwnd_, &paint);
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        const int width = client.right - client.left;
+        const int height = client.bottom - client.top;
+        const HDC buffer = CreateCompatibleDC(dc);
+        const HBITMAP bitmap = CreateCompatibleBitmap(dc, width, height);
+        const HGDIOBJ oldBitmap = SelectObject(buffer, bitmap);
+        ui::FillGradient(buffer, client, RGB(8, 23, 39), RGB(15, 48, 72), true);
+
+        RECT accent{ S(16), S(55), S(42), S(57) };
+        ui::FillGradient(buffer, accent, RGB(47, 170, 234), RGB(112, 103, 240), false);
+        ui::DrawText(buffer, L"版本更新", smallFont_, RECT{ S(16), S(10), S(160), S(26) },
+            RGB(93, 194, 240));
+        ui::DrawText(buffer, L"发现新版本", titleFont_, RECT{ S(16), S(27), S(230), S(52) },
+            RGB(241, 249, 255));
+
+        RECT card{ S(16), S(62), width - S(16), S(114) };
+        const HBRUSH cardBrush = CreateSolidBrush(RGB(16, 42, 62));
+        const HPEN cardPen = CreatePen(PS_SOLID, S(1), RGB(52, 88, 113));
+        const HGDIOBJ oldBrush = SelectObject(buffer, cardBrush);
+        const HGDIOBJ oldPen = SelectObject(buffer, cardPen);
+        RoundRect(buffer, card.left, card.top, card.right, card.bottom, S(16), S(16));
+        SelectObject(buffer, oldPen);
+        SelectObject(buffer, oldBrush);
+        DeleteObject(cardPen);
+        DeleteObject(cardBrush);
+
+        ui::DrawText(buffer, L"当前版本", normalFont_,
+            RECT{ S(28), S(68), S(110), S(86) }, RGB(157, 181, 199));
+        ui::DrawText(buffer, versions_.current, versionFont_,
+            RECT{ width - S(130), S(68), width - S(28), S(86) }, RGB(218, 231, 240),
+            DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        ui::DrawText(buffer, L"最新版本", normalFont_,
+            RECT{ S(28), S(90), S(110), S(110) }, RGB(157, 181, 199));
+        ui::DrawText(buffer, versions_.latest, versionFont_,
+            RECT{ width - S(130), S(90), width - S(28), S(110) }, RGB(83, 211, 250),
+            DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        ui::DrawText(buffer, L"仅打开官网，不自动下载安装。", normalFont_,
+            RECT{ S(16), S(122), width - S(16), S(142) }, RGB(157, 181, 199),
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+        const HPEN border = CreatePen(PS_SOLID, S(1), RGB(52, 88, 113));
+        const HGDIOBJ borderPen = SelectObject(buffer, border);
+        const HGDIOBJ borderBrush = SelectObject(buffer, GetStockObject(NULL_BRUSH));
+        RoundRect(buffer, 0, 0, width, height, S(28), S(28));
+        SelectObject(buffer, borderBrush);
+        SelectObject(buffer, borderPen);
+        DeleteObject(border);
+
+        BitBlt(dc, 0, 0, width, height, buffer, 0, 0, SRCCOPY);
+        SelectObject(buffer, oldBitmap);
+        DeleteObject(bitmap);
+        DeleteDC(buffer);
+        EndPaint(hwnd_, &paint);
+    }
+
+    void Finish(bool accepted) {
+        accepted_ = accepted;
+        if (hwnd_ != nullptr) {
+            DestroyWindow(hwnd_);
+        }
+    }
+
+    void RestoreOwner() {
+        if (disableOwner_ && IsWindow(owner_)) {
+            EnableWindow(owner_, TRUE);
+        }
+        disableOwner_ = false;
+        if (IsWindow(previousActive_)) {
+            SetForegroundWindow(previousActive_);
+            SetActiveWindow(previousActive_);
+        } else if (IsWindow(owner_) && IsWindowEnabled(owner_)) {
+            SetForegroundWindow(owner_);
+            SetActiveWindow(owner_);
+        }
+        if (IsWindow(previousFocus_) && IsWindowEnabled(previousFocus_)) {
+            SetFocus(previousFocus_);
+        }
+    }
+
+    bool Run() {
+        WNDCLASSEXW windowClass{ sizeof(windowClass) };
+        windowClass.hInstance = AppInstance();
+        windowClass.lpfnWndProc = &WindowProc;
+        windowClass.lpszClassName = ClassName();
+        windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        if (RegisterClassExW(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            return false;
+        }
+        dpi_ = GetSystemDpiSafe();
+        const int width = S(280);
+        const int height = S(192);
+        RECT ownerRect{};
+        GetWindowRect(owner_, &ownerRect);
+        RECT workArea{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+        const HMONITOR monitor = MonitorFromWindow(owner_, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO monitorInfo{ sizeof(monitorInfo) };
+        if (monitor != nullptr && GetMonitorInfoW(monitor, &monitorInfo)) {
+            workArea = monitorInfo.rcWork;
+        }
+        int x = ownerRect.left + ((ownerRect.right - ownerRect.left) - width) / 2;
+        int y = ownerRect.top + ((ownerRect.bottom - ownerRect.top) - height) / 2 + S(50);
+        x = std::max<int>(workArea.left, std::min<int>(x, workArea.right - width));
+        y = std::max<int>(workArea.top, std::min<int>(y, workArea.bottom - height));
+
+        disableOwner_ = IsWindowEnabled(owner_) != FALSE;
+        if (disableOwner_) {
+            EnableWindow(owner_, FALSE);
+        }
+        CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT | WS_EX_TOPMOST, ClassName(), AppTitle,
+            WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, x, y, width, height, owner_, nullptr,
+            AppInstance(), this);
+        if (hwnd_ == nullptr) {
+            RestoreOwner();
+            return false;
+        }
+        ShowWindow(hwnd_, SW_SHOW);
+        UpdateWindow(hwnd_);
+        SetForegroundWindow(hwnd_);
+        SetActiveWindow(hwnd_);
+        SetFocus(downloadButton_);
+
+        MSG message{};
+        while (hwnd_ != nullptr) {
+            const BOOL result = GetMessageW(&message, nullptr, 0, 0);
+            if (result <= 0) {
+                if (result == 0) {
+                    PostQuitMessage(static_cast<int>(message.wParam));
+                }
+                break;
+            }
+            if (message.message == WM_KEYDOWN && message.wParam == VK_SHIFT) {
+                shiftDown_ = true;
+                continue;
+            }
+            if (message.message == WM_KEYUP && message.wParam == VK_SHIFT) {
+                shiftDown_ = false;
+                continue;
+            }
+            if (message.message == WM_KEYDOWN && message.wParam == VK_TAB) {
+                const bool backward = shiftDown_ || (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                const HWND focus = GetFocus();
+                const HWND next = backward
+                    ? (focus == laterButton_ ? downloadButton_ : laterButton_)
+                    : (focus == downloadButton_ ? laterButton_ : downloadButton_);
+                SetFocus(next);
+                continue;
+            }
+            if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE) {
+                Finish(false);
+                continue;
+            }
+            if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) {
+                const int focusId = GetDlgCtrlID(GetFocus());
+                Finish(focusId == IdcUpdateDownload ||
+                    (focusId != IdcUpdateLater && focusId != IdcUpdateClose));
+                continue;
+            }
+            if (!IsDialogMessageW(hwnd_, &message)) {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        if (hwnd_ != nullptr) {
+            DestroyWindow(hwnd_);
+        }
+        RestoreOwner();
+        return accepted_;
+    }
+
+    static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_CREATE) {
+            const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+            auto* self = static_cast<UpdatePromptWindow*>(create->lpCreateParams);
+            self->hwnd_ = hwnd;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+            return self->OnCreate() ? 0 : -1;
+        }
+        auto* self = reinterpret_cast<UpdatePromptWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self == nullptr) {
+            return DefWindowProcW(hwnd, message, wParam, lParam);
+        }
+        switch (message) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_NCHITTEST:
+            // 子按钮仍自行处理鼠标消息，其余空白区域均可作为拖动标题栏。
+            return HTCAPTION;
+        case WM_PAINT:
+            self->Paint();
+            return 0;
+        case WM_SIZE:
+            self->Layout();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_DRAWITEM:
+            self->DrawButton(*reinterpret_cast<const DRAWITEMSTRUCT*>(lParam));
+            return TRUE;
+        case WM_COMMAND:
+            if (HIWORD(wParam) == BN_CLICKED) {
+                const int id = LOWORD(wParam);
+                if (id == IdcUpdateDownload || id == IdcUpdateLater || id == IdcUpdateClose) {
+                    self->Finish(id == IdcUpdateDownload);
+                    return 0;
+                }
+            }
+            break;
+        case WM_CLOSE:
+            self->Finish(false);
+            return 0;
+        case WM_DPICHANGED:
+            self->dpi_ = HIWORD(wParam);
+            self->CreateFonts();
+            if (lParam != 0) {
+                const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
+                SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                    suggested->right - suggested->left, suggested->bottom - suggested->top,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            self->Layout();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_DESTROY:
+            self->DeleteFonts();
+            return 0;
+        case WM_NCDESTROY:
+            self->hwnd_ = nullptr;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            break;
+        default:
+            break;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    HWND owner_ = nullptr;
+    HWND hwnd_ = nullptr;
+    HWND previousActive_ = nullptr;
+    HWND previousFocus_ = nullptr;
+    HWND downloadButton_ = nullptr;
+    HWND laterButton_ = nullptr;
+    HWND closeButton_ = nullptr;
+    UpdateChecker::Result versions_;
+    UINT dpi_ = 96;
+    HFONT titleFont_ = nullptr;
+    HFONT normalFont_ = nullptr;
+    HFONT versionFont_ = nullptr;
+    HFONT buttonFont_ = nullptr;
+    HFONT smallFont_ = nullptr;
+    bool accepted_ = false;
+    bool disableOwner_ = false;
+    bool shiftDown_ = false;
+};
 
 MainWindow::MainWindow()
     : settingsStore_(), settings_(settingsStore_.Load()) {
+    // 首次安装：没有任何已保存的窗口位置或面板布局信息。
+    firstRun_ = !settings_.windowX.has_value() && !settings_.windowY.has_value() &&
+        !settings_.lyricsWindow.has_value() && !settings_.playlistWindow.has_value() &&
+        !settings_.equalizerWindow.has_value();
 }
 
 MainWindow::~MainWindow() {
+    updateChecker_.reset();
+    metadataWorker_.reset();
+    ReleaseVisualBuffer();
     if (audio_) {
         audio_->Shutdown();
         audio_.reset();
@@ -330,6 +1480,26 @@ bool MainWindow::PreTranslateMessage(MSG& message) {
         return false;
     }
 
+    // 播放列表搜索浮层：Esc 清空并收起（焦点可能在组合框的内部编辑框上）。
+    if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE &&
+        playlistSearchActive_ && searchDialog_ != nullptr && IsWindow(searchDialog_) &&
+        (GetFocus() == searchDialog_ || IsChild(searchDialog_, GetFocus()))) {
+        TogglePlaylistSearch();
+        return true;
+    }
+
+    // 全屏歌词：Esc 退出（在此统一拦截，不依赖全屏窗口是否获得焦点）。
+    if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE &&
+        fullscreenLyrics_ != nullptr && fullscreenLyrics_->IsVisible()) {
+        settings_.lyricsFullscreen = false;
+        ApplyFullscreen();
+        SaveSettingsNow();
+        if (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) {
+            CheckDlgButton(settingsDialog_, IDC_LRC_FULLSCREEN, BST_UNCHECKED);
+        }
+        return true;
+    }
+
     if (message.message == WM_SETCURSOR && LOWORD(message.lParam) == HTCLIENT &&
         SetHandCursorForClickableArea(message.hwnd)) {
         return true;
@@ -378,44 +1548,75 @@ bool MainWindow::PreTranslateMessage(MSG& message) {
         return true;
     }
 
+    // F10 在 Windows 中通过 WM_SYSKEYDOWN 下发，需单独拦截，否则会被当作菜单键吞掉。
+    if (message.message == WM_SYSKEYDOWN && message.wParam == VK_F10) {
+        ToggleDesktopLyrics();
+        return true;
+    }
+
     if (message.message == WM_KEYDOWN) {
-        const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        if (control && message.wParam == 'O') {
-            AddFilesDialog();
+        // 全部快捷键统一使用 F1~F12，避免与输入框组合键冲突。
+        switch (message.wParam) {
+        case VK_F1:
+            TogglePlayback();
             return true;
-        }
-        if (control && message.wParam == VK_LEFT) {
+        case VK_F2:
             PlayPrevious();
             return true;
-        }
-        if (control && message.wParam == VK_RIGHT) {
+        case VK_F3:
             PlayNext();
             return true;
-        }
-        if (control && message.wParam == 'S') {
-            StopPlayback();
+        case VK_F4:
+            settings_.volume = std::clamp(settings_.volume - 5, 0, 100);
+            SendMessageW(volumeSlider_, TBM_SETPOS, TRUE, settings_.volume);
+            UpdateVolumeFromSlider();
+            SaveSettingsNow();
             return true;
-        }
-        if (control && message.wParam == 'M') {
+        case VK_F5:
+            settings_.volume = std::clamp(settings_.volume + 5, 0, 100);
+            SendMessageW(volumeSlider_, TBM_SETPOS, TRUE, settings_.volume);
+            UpdateVolumeFromSlider();
+            SaveSettingsNow();
+            return true;
+        case VK_F6:
             settings_.isMuted = !settings_.isMuted;
             audio_->SetMuted(settings_.isMuted);
             UpdateTransportState();
+            SaveSettingsNow();
             return true;
-        }
-        if (control && (message.wParam == VK_UP || message.wParam == VK_DOWN)) {
-            const int change = message.wParam == VK_UP ? 5 : -5;
-            settings_.volume = std::clamp(settings_.volume + change, 0, 100);
-            SendMessageW(volumeSlider_, TBM_SETPOS, TRUE, settings_.volume);
-            UpdateVolumeFromSlider();
+        case VK_F7:
+            TogglePanel(PanelKind::Equalizer);
             return true;
-        }
-        if (message.wParam == VK_SPACE && GetFocus() != modeCombo_ && GetFocus() != logoButton_ &&
-            GetFocus() != equalizerEnabledButton_ && GetFocus() != equalizerPresetCombo_) {
-            TogglePlayback();
+        case VK_F8:
+            AddFilesDialog();
             return true;
+        case VK_F9:
+            AddFolderDialog();
+            return true;
+        case VK_F10:
+            ToggleDesktopLyrics();
+            return true;
+        case VK_F11:
+            ToggleFullscreenLyrics();
+            return true;
+        case VK_F12:
+            // F12 在打开与关闭设置之间切换。
+            if (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) {
+                PostMessageW(settingsDialog_, WM_CLOSE, 0, 0);
+            } else {
+                ShowSettingsDialog();
+            }
+            return true;
+        default:
+            break;
         }
     }
 
+    // 设置对话框为非模态，Tab / 回车 / Esc 交给对话框自身处理。
+    if (settingsDialog_ != nullptr && IsWindow(settingsDialog_) &&
+        IsDialogMessageW(settingsDialog_, &message)) {
+        return true;
+    }
     return IsDialogMessageW(hwnd_, &message) != FALSE;
 }
 
@@ -531,7 +1732,12 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
         return 0;
 
     case WM_MOUSEACTIVATE:
-        return hwnd == self->equalizerWindow_ ? MA_ACTIVATE : MA_NOACTIVATE;
+        // 播放器已在前台时，点击面板不切换激活窗口，避免第一次点击只激活而不执行功能；
+        // 播放器不在前台时正常激活，确保点击能立即生效并显示到最前。
+        if (GetWindowThreadProcessId(GetForegroundWindow(), nullptr) == GetCurrentThreadId()) {
+            return hwnd == self->equalizerWindow_ ? MA_ACTIVATE : MA_NOACTIVATE;
+        }
+        return MA_ACTIVATE;
 
     case WM_NCHITTEST: {
         POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -565,7 +1771,7 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
             if (bottom) return HTBOTTOM;
         }
         if (point.y >= 0 && point.y < ui::Scale(20, self->dpi_)) {
-            if (hwnd == self->playlistWindow_ && point.x >= 0 && point.x < ui::Scale(22, self->dpi_)) {
+            if (hwnd == self->playlistWindow_ && point.x >= 0 && point.x < ui::Scale(70, self->dpi_)) {
                 return HTCLIENT;
             }
             return point.x >= client.right - ui::Scale(22, self->dpi_) ? HTCLIENT : HTCAPTION;
@@ -579,7 +1785,25 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
         RECT client{};
         GetClientRect(hwnd, &client);
         if (y < ui::Scale(20, self->dpi_) && x >= client.right - ui::Scale(22, self->dpi_)) {
+            if (hwnd == self->playlistWindow_ && self->playlistSearchActive_) {
+                self->ClosePlaylistSearchPopup();
+            }
             ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        }
+        if (hwnd == self->playlistWindow_ && y >= 0 && y < ui::Scale(20, self->dpi_) &&
+            x >= ui::Scale(22, self->dpi_) && x < ui::Scale(44, self->dpi_)) {
+            self->TogglePlaylistSearch();
+            return 0;
+        }
+        if (hwnd == self->playlistWindow_ && y >= 0 && y < ui::Scale(20, self->dpi_) &&
+            x >= ui::Scale(44, self->dpi_) && x < ui::Scale(70, self->dpi_)) {
+            self->settings_.trackInfoPopup = !self->settings_.trackInfoPopup;
+            if (!self->settings_.trackInfoPopup) {
+                self->UpdatePlaylistTooltip(-1);
+            }
+            self->SaveSettingsNow();
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         if (hwnd == self->playlistWindow_ && y >= 0 && y < ui::Scale(20, self->dpi_) &&
@@ -636,8 +1860,12 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
             const int travel = Height(track) - Height(thumb);
             const int maxTop = self->PlaylistMaxTopIndex();
             if (travel > 0 && maxTop > 0) {
-                const int y = GET_Y_LPARAM(lParam) - self->playlistScrollGrabOffset_ - track.top;
-                const int top = static_cast<int>(static_cast<long long>(y) * maxTop / travel);
+                // 钳制 y 到轨道范围，确保拖到最底端时 top 精确等于 maxTop，
+                // 避免整数除法导致最后一首音乐滚不到底。
+                const int rawY = GET_Y_LPARAM(lParam) - self->playlistScrollGrabOffset_ - track.top;
+                const int y = std::clamp(rawY, 0, travel);
+                const int top = y >= travel ? maxTop :
+                    static_cast<int>(static_cast<long long>(y) * maxTop / travel);
                 self->SetPlaylistTopIndex(top);
             }
             return 0;
@@ -720,7 +1948,7 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
             workArea = monitorInfo.rcWork;
         }
         const int threshold = ui::Scale(12, self->dpi_);
-        const auto snap = [threshold](int value, std::initializer_list<int> candidates) {
+        const auto snap = [threshold](int value, const std::vector<int>& candidates) {
             int result = value;
             int closest = threshold + 1;
             for (int candidate : candidates) {
@@ -732,12 +1960,113 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
             }
             return result;
         };
-        position->x = snap(position->x, { mainBounds.left, mainBounds.right,
+        std::vector<int> xCandidates{ mainBounds.left, mainBounds.right,
             mainBounds.left - position->cx, mainBounds.right - position->cx,
-            workArea.left, workArea.right - position->cx });
-        position->y = snap(position->y, { mainBounds.top, mainBounds.bottom,
+            workArea.left, workArea.right - position->cx };
+        std::vector<int> yCandidates{ mainBounds.top, mainBounds.bottom,
             mainBounds.top - position->cy, mainBounds.bottom - position->cy,
-            workArea.top, workArea.bottom - position->cy });
+            workArea.top, workArea.bottom - position->cy };
+        // 与其他已显示面板的边缘/下角对齐（歌词与播放列表靠近时自动贴齐）。
+        std::vector<int> bottomCandidates;
+        for (PanelKind kind : { PanelKind::Lyrics, PanelKind::Playlist, PanelKind::Equalizer }) {
+            HWND other = self->PanelHandle(kind);
+            if (other == nullptr || other == hwnd || !IsWindowVisible(other)) {
+                continue;
+            }
+            RECT otherBounds{};
+            if (!GetWindowRect(other, &otherBounds)) {
+                continue;
+            }
+            xCandidates.push_back(otherBounds.left);
+            xCandidates.push_back(otherBounds.right);
+            xCandidates.push_back(otherBounds.left - position->cx);
+            xCandidates.push_back(otherBounds.right - position->cx);
+            yCandidates.push_back(otherBounds.top);
+            yCandidates.push_back(otherBounds.bottom);
+            yCandidates.push_back(otherBounds.top - position->cy);
+            yCandidates.push_back(otherBounds.bottom - position->cy);
+            bottomCandidates.push_back(otherBounds.bottom - position->cy);
+        }
+        // 优先对齐下边缘：两个面板的下角靠近时贴齐，而不是吸到上边缘。
+        int bottomSnap = position->y;
+        int bottomDistance = threshold + 1;
+        for (int candidate : bottomCandidates) {
+            const int distance = position->y >= candidate ?
+                position->y - candidate : candidate - position->y;
+            if (distance < bottomDistance) {
+                bottomDistance = distance;
+                bottomSnap = candidate;
+            }
+        }
+        position->x = snap(position->x, xCandidates);
+        // 歌词/播放列表窗口拖动时：下角贴近其他面板或主窗口底边则向下拉长对齐，顶部保持不动。
+        bool stretched = false;
+        if (self->panelMoving_ &&
+            (hwnd == self->lyricsWindow_ || hwnd == self->playlistWindow_)) {
+            std::vector<int> bottomTargets{ mainBounds.bottom };
+            for (PanelKind kind : { PanelKind::Lyrics, PanelKind::Playlist, PanelKind::Equalizer }) {
+                HWND other = self->PanelHandle(kind);
+                if (other == nullptr || other == hwnd || !IsWindowVisible(other)) {
+                    continue;
+                }
+                RECT otherBounds{};
+                if (GetWindowRect(other, &otherBounds)) {
+                    bottomTargets.push_back(otherBounds.bottom);
+                }
+            }
+            const int bottom = position->y + position->cy;
+            int bestDistance = threshold + 1;
+            int bestHeight = position->cy;
+            for (int candidate : bottomTargets) {
+                const int delta = candidate - bottom;
+                const int distance = delta >= 0 ? delta : -delta;
+                // 对齐主窗口底边时允许双向微调；对齐其他面板时只向下拉长。
+                const bool allowShrink = candidate == mainBounds.bottom;
+                if ((delta > 0 || allowShrink) && distance < bestDistance &&
+                    candidate <= workArea.bottom &&
+                    candidate - position->y >= ui::Scale(80, self->dpi_)) {
+                    bestDistance = distance;
+                    bestHeight = candidate - position->y;
+                }
+            }
+            // 高度贴近主窗口高度时，同样吸附到相同高度（顶部保持不动）。
+            const int mainHeight = mainBounds.bottom - mainBounds.top;
+            const int heightDistance = position->cy >= mainHeight ?
+                position->cy - mainHeight : mainHeight - position->cy;
+            if (mainHeight >= ui::Scale(80, self->dpi_) && heightDistance < bestDistance) {
+                bestDistance = heightDistance;
+                bestHeight = mainHeight;
+            }
+            // 顶部与主窗口对齐且横向靠近时，直接把高度对齐到主窗口（播放列表默认更高也能吸附）。
+            const bool topNearMain = position->y >= mainBounds.top - threshold &&
+                position->y <= mainBounds.top + threshold;
+            const bool horizontallyNear = position->x < mainBounds.right + threshold &&
+                position->x + position->cx > mainBounds.left - threshold;
+            if (topNearMain && horizontallyNear &&
+                heightDistance <= ui::Scale(64, self->dpi_) &&
+                mainHeight >= ui::Scale(80, self->dpi_)) {
+                bestDistance = 0;
+                bestHeight = mainHeight;
+            }
+            if (bestDistance <= threshold) {
+                // 高度确有变化时视为已拉伸（保持顶部不动）；高度未变则继续做边缘吸附。
+                if (bestHeight != position->cy) {
+                    position->cy = bestHeight;
+                    stretched = true;
+                }
+            }
+        }
+        if (!stretched) {
+            if (hwnd != self->lyricsWindow_) {
+                position->y = bottomDistance <= threshold ? bottomSnap : snap(position->y, yCandidates);
+            } else {
+                // 歌词窗口吸附主窗口时与播放列表一致；吸附其他面板时保持顶部不动。
+                const std::vector<int> mainYCandidates{ mainBounds.top, mainBounds.bottom,
+                    mainBounds.top - position->cy, mainBounds.bottom - position->cy,
+                    workArea.top, workArea.bottom - position->cy };
+                position->y = snap(position->y, mainYCandidates);
+            }
+        }
         const RECT proposed{ position->x, position->y,
             position->x + position->cx, position->y + position->cy };
         for (PanelKind kind : { PanelKind::Lyrics, PanelKind::Playlist, PanelKind::Equalizer }) {
@@ -753,7 +2082,13 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
         self->LayoutPanel(hwnd);
         return 0;
 
+    case WM_ENTERSIZEMOVE:
+        // 用户正在拖动/缩放面板，允许靠近边缘时自动拉伸对齐。
+        self->panelMoving_ = true;
+        return 0;
+
     case WM_EXITSIZEMOVE: {
+        self->panelMoving_ = false;
         RECT bounds{};
         GetWindowRect(hwnd, &bounds);
         for (PanelKind kind : { PanelKind::Lyrics, PanelKind::Playlist, PanelKind::Equalizer }) {
@@ -834,7 +2169,10 @@ void MainWindow::ShowInitialPanels() {
     if (closing_) {
         return;
     }
-    std::array<bool, 3> visible{ true, true, false };
+    if (!updateChecker_) {
+        updateChecker_ = std::make_unique<UpdateChecker>(hwnd_);
+    }
+    std::array<bool, 3> visible{ true, true, firstRun_ };
     for (PanelKind kind : { PanelKind::Lyrics, PanelKind::Playlist, PanelKind::Equalizer }) {
         const SavedWindowBounds* saved = nullptr;
         if (kind == PanelKind::Lyrics && settings_.lyricsWindow) {
@@ -902,6 +2240,7 @@ void MainWindow::TogglePanel(PanelKind kind) {
     HWND panel = PanelHandle(kind);
     if (panel != nullptr) {
         ShowPanel(kind, IsWindowVisible(panel) == FALSE);
+        SaveSettingsNow();
     }
 }
 
@@ -911,6 +2250,9 @@ void MainWindow::ShowPanel(PanelKind kind, bool show) {
         return;
     }
     if (!show) {
+        if (kind == PanelKind::Playlist && playlistSearchActive_) {
+            ClosePlaylistSearchPopup();
+        }
         if (miniMode_ && kind == PanelKind::Lyrics && IsWindowVisible(panel)) {
             RememberMiniLyricsLayout();
             if (settings_.miniLyricsWindow) {
@@ -1089,6 +2431,12 @@ void MainWindow::RemoveTrayIcon() {
 }
 
 void MainWindow::DestroyPanelWindows() {
+    if (searchDialog_ != nullptr && IsWindow(searchDialog_)) {
+        DestroyWindow(searchDialog_);
+    }
+    searchDialog_ = nullptr;
+    searchCombo_ = nullptr;
+    playlistSearchActive_ = false;
     for (PanelKind kind : { PanelKind::Lyrics, PanelKind::Playlist, PanelKind::Equalizer }) {
         HWND panel = PanelHandle(kind);
         if (panel != nullptr) {
@@ -1138,6 +2486,22 @@ bool MainWindow::CreatePanelWindows() {
                 if (x + width > workArea.right && mainBounds.left - width >= workArea.left) {
                     x = mainBounds.left - width;
                 }
+            } else if (firstRun_ && playlistWindow_ != nullptr) {
+                // 首次安装：将均衡器整齐堆叠在播放列表下方，与主窗口联动。
+                RECT playlistRect{};
+                GetWindowRect(playlistWindow_, &playlistRect);
+                x = playlistRect.left;
+                y = playlistRect.bottom;
+                if (y + height > workArea.bottom) {
+                    // 垂直空间不足时，放到歌词窗口右侧。
+                    RECT lyricsRect{};
+                    GetWindowRect(lyricsWindow_, &lyricsRect);
+                    x = lyricsRect.right;
+                    y = lyricsRect.top;
+                    if (x + width > workArea.right && lyricsRect.left - width >= workArea.left) {
+                        x = lyricsRect.left - width;
+                    }
+                }
             } else {
                 x = mainBounds.left + (Width(mainBounds) - width) / 2;
                 y = mainBounds.top + (Height(mainBounds) - height) / 2;
@@ -1168,7 +2532,7 @@ bool MainWindow::CreatePanelWindows() {
     };
 
     lyricsWindow_ = createPanel(PanelKind::Lyrics, L"歌词", 270, 168);
-    playlistWindow_ = createPanel(PanelKind::Playlist, L"播放列表", 270, 110);
+    playlistWindow_ = createPanel(PanelKind::Playlist, L"播放列表", 270, 200);
     equalizerWindow_ = createPanel(PanelKind::Equalizer, L"均衡器", 270, 168);
     if (lyricsWindow_ == nullptr || playlistWindow_ == nullptr || equalizerWindow_ == nullptr) {
         return false;
@@ -1188,6 +2552,10 @@ bool MainWindow::CreatePanelWindows() {
         if (saved != nullptr && saved->attached) {
             panelAttached_[index] = true;
             panelOffsets_[index] = POINT{ saved->offsetX, saved->offsetY };
+        } else if (firstRun_ && kind == PanelKind::Equalizer) {
+            // 首次安装：均衡器堆叠在播放列表下方，跟随主窗口一起移动。
+            panelAttached_[index] = true;
+            panelOffsets_[index] = POINT{ bounds.left - mainBounds.left, bounds.top - mainBounds.top };
         } else {
             UpdatePanelAttachment(kind, bounds);
         }
@@ -1242,6 +2610,29 @@ bool MainWindow::CreatePanelWindows() {
             tool.lpszText = LPSTR_TEXTCALLBACKW;
             SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
         }
+        // 播放列表标题栏“＋”按钮的悬停提示。
+        TOOLINFOW addTool{ sizeof(addTool) };
+        addTool.uFlags = TTF_SUBCLASS;
+        addTool.hwnd = playlistWindow_;
+        addTool.uId = IDC_PLAYLIST_ADD_TOOL;
+        addTool.rect = RECT{ 0, 0, ui::Scale(22, dpi_), ui::Scale(20, dpi_) };
+        addTool.lpszText = LPSTR_TEXTCALLBACKW;
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&addTool));
+        // 放大镜（搜索）与 i（歌曲信息）按钮的悬停提示。
+        TOOLINFOW searchTool{ sizeof(searchTool) };
+        searchTool.uFlags = TTF_SUBCLASS;
+        searchTool.hwnd = playlistWindow_;
+        searchTool.uId = IDC_PLAYLIST_SEARCH_TOOL;
+        searchTool.rect = RECT{ ui::Scale(22, dpi_), 0, ui::Scale(44, dpi_), ui::Scale(20, dpi_) };
+        searchTool.lpszText = LPSTR_TEXTCALLBACKW;
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&searchTool));
+        TOOLINFOW infoTool{ sizeof(infoTool) };
+        infoTool.uFlags = TTF_SUBCLASS;
+        infoTool.hwnd = playlistWindow_;
+        infoTool.uId = IDC_PLAYLIST_INFO_TOOL;
+        infoTool.rect = RECT{ ui::Scale(44, dpi_), 0, ui::Scale(70, dpi_), ui::Scale(20, dpi_) };
+        infoTool.lpszText = LPSTR_TEXTCALLBACKW;
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&infoTool));
     }
     UpdateEqualizerControls();
     LayoutEqualizer();
@@ -1260,11 +2651,12 @@ void MainWindow::LayoutPanel(HWND panel) {
         } else {
             const int titleHeight = ui::Scale(20, dpi_);
             const int border = ui::Scale(4, dpi_);
-            const int scrollWidth = ui::Scale(6, dpi_);
+            const int scrollWidth = ui::Scale(10, dpi_);
             const int scrollGap = ui::Scale(2, dpi_);
             const int sidebarWidth = ui::Scale(64, dpi_);
-            MoveControl(playlistBox_, sidebarWidth, titleHeight,
-                std::max(0L, client.right - static_cast<LONG>(sidebarWidth + border + scrollWidth + scrollGap)),
+            const int listWidth = static_cast<int>(std::max(0L,
+                client.right - static_cast<LONG>(sidebarWidth + border + scrollWidth + scrollGap)));
+            MoveControl(playlistBox_, sidebarWidth, titleHeight, listWidth,
                 std::max(0L, client.bottom - static_cast<LONG>(titleHeight + border)));
         }
     } else if (panel == equalizerWindow_) {
@@ -1285,8 +2677,9 @@ int MainWindow::PlaylistVisibleCount() const {
     GetClientRect(playlistBox_, &client);
     const LRESULT result = SendMessageW(playlistBox_, LB_GETITEMHEIGHT, 0, 0);
     const int itemHeight = result > 0 && result != LB_ERR ? static_cast<int>(result) : ui::Scale(30, dpi_);
-    return std::max(1, (static_cast<int>(client.bottom) + std::max(1, itemHeight) - 1) /
-        std::max(1, itemHeight));
+    // 按“完整可见行数”计算，保证滚动到底部时最后一首音乐能完整显示出来，
+    // 而不是被底边裁掉一半。
+    return std::max(1, static_cast<int>(client.bottom) / std::max(1, itemHeight));
 }
 
 int MainWindow::PlaylistMaxTopIndex() const {
@@ -1304,9 +2697,10 @@ RECT MainWindow::PlaylistScrollTrack() const {
     RECT client{};
     GetClientRect(playlistWindow_, &client);
     const int border = ui::Scale(4, dpi_);
-    const int width = ui::Scale(6, dpi_);
-    return RECT{ client.right - border - width, ui::Scale(24, dpi_),
-        client.right - border, std::max(ui::Scale(24, dpi_), static_cast<int>(client.bottom) - border) };
+    const int width = ui::Scale(10, dpi_);
+    const int top = ui::Scale(20, dpi_); // 标题栏（搜索框展开时位于标题行内）
+    return RECT{ client.right - border - width, top,
+        client.right - border, std::max(top, static_cast<int>(client.bottom) - border) };
 }
 
 RECT MainWindow::PlaylistScrollThumb() const {
@@ -1345,9 +2739,10 @@ void MainWindow::LayoutEqualizer() {
     GetClientRect(equalizerWindow_, &client);
     MoveControl(equalizerEnabledButton_, ui::Scale(10, dpi_), ui::Scale(29, dpi_),
         ui::Scale(13, dpi_), ui::Scale(13, dpi_));
+    // 加宽预设下拉框，保证「原始（平坦）」等较长名称完整显示。
     MoveControl(equalizerPresetCombo_, ui::Scale(28, dpi_), ui::Scale(26, dpi_),
-        ui::Scale(82, dpi_), ui::Scale(200, dpi_));
-    MoveControl(equalizerResetButton_, ui::Scale(118, dpi_), ui::Scale(27, dpi_),
+        ui::Scale(96, dpi_), ui::Scale(200, dpi_));
+    MoveControl(equalizerResetButton_, ui::Scale(132, dpi_), ui::Scale(27, dpi_),
         ui::Scale(16, dpi_), ui::Scale(16, dpi_));
     const int sliderTop = ui::Scale(56, dpi_);
     const int sliderHeight = ui::Scale(78, dpi_);
@@ -1410,6 +2805,7 @@ void MainWindow::ApplyEqualizerPreset(int index) {
     InvalidateRect(equalizerEnabledButton_, nullptr, FALSE);
     InvalidateRect(equalizerWindow_, nullptr, FALSE);
     InvalidateRect(hwnd_, &bottomRect_, FALSE);
+    SaveSettingsNow();
 }
 
 void MainWindow::UpdatePlaylistWindowTitle() {
@@ -1563,7 +2959,8 @@ void MainWindow::PaintPanel(HWND panel) {
         SelectObject(dc, oldPen);
         DeleteObject(borderPen);
         RECT line{ ui::Scale(8, dpi_), 0, client.right - ui::Scale(8, dpi_), client.bottom };
-        ui::DrawText(dc, currentLyric_, lyricFont_, line, RGB(225, 249, 255),
+        ui::DrawGradientText(dc, currentLyric_, lyricFont_, line,
+            settings_.lyricsColor, settings_.lyricsColor2, settings_.lyricsColor3,
             DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, oldBitmap);
@@ -1605,20 +3002,42 @@ void MainWindow::PaintPanel(HWND panel) {
             RECT addButton{ 0, 0, ui::Scale(22, dpi_), titleHeight };
             ui::DrawText(dc, L"+", titleFont_, addButton, RGB(166, 218, 239),
                 DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            // 放大镜图标：点击展开/收起搜索框。
+            const int cx = ui::Scale(33, dpi_);
+            const int cy = titleHeight / 2;
+            const int radius = ui::Scale(4, dpi_);
+            const COLORREF iconColor = playlistSearchActive_ ? TitleIconColor : RGB(166, 218, 239);
+            HPEN iconPen = CreatePen(PS_SOLID, std::max(1, ui::Scale(1, dpi_)), iconColor);
+            const HGDIOBJ oldIconPen = SelectObject(dc, iconPen);
+            const HGDIOBJ oldIconBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+            Ellipse(dc, cx - radius, cy - radius, cx + radius, cy + radius);
+            MoveToEx(dc, cx + radius - ui::Scale(1, dpi_), cy + radius - ui::Scale(1, dpi_), nullptr);
+            LineTo(dc, cx + radius + ui::Scale(2, dpi_), cy + radius + ui::Scale(2, dpi_));
+            SelectObject(dc, oldIconBrush);
+            SelectObject(dc, oldIconPen);
+            DeleteObject(iconPen);
+            // 歌曲信息开关：i 图标，点击切换悬停信息弹窗。
+            const int infoCx = ui::Scale(56, dpi_);
+            const int infoRadius = ui::Scale(5, dpi_);
+            const COLORREF infoColor = settings_.trackInfoPopup ? TitleIconColor : RGB(166, 218, 239);
+            HPEN infoPen = CreatePen(PS_SOLID, std::max(1, ui::Scale(1, dpi_)), infoColor);
+            const HGDIOBJ oldInfoPen = SelectObject(dc, infoPen);
+            const HGDIOBJ oldInfoBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+            Ellipse(dc, infoCx - infoRadius, cy - infoRadius, infoCx + infoRadius, cy + infoRadius);
+            SelectObject(dc, oldInfoBrush);
+            SelectObject(dc, oldInfoPen);
+            DeleteObject(infoPen);
+            RECT infoText{ infoCx - infoRadius, 0, infoCx + infoRadius, titleHeight };
+            ui::DrawText(dc, L"i", boldFont_, infoText, infoColor,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER);
         }
-        RECT titleRect{ ui::Scale(panel == playlistWindow_ ? 26 : 8, dpi_), 0,
-            client.right - ui::Scale(25, dpi_), titleHeight };
+        const int titleRight = client.right - ui::Scale(25, dpi_);
+        RECT titleRect{ ui::Scale(panel == playlistWindow_ ? 70 : 8, dpi_), 0, titleRight, titleHeight };
         ui::DrawText(dc, title, boldFont_, titleRect, RGB(220, 239, 250),
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         RECT closeRect{ client.right - ui::Scale(22, dpi_), 0, client.right, titleHeight };
         ui::DrawText(dc, L"×", normalFont_, closeRect, RGB(166, 218, 239),
             DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-        HPEN titlePen = CreatePen(PS_SOLID, 1, PanelBorderColor);
-        const HGDIOBJ oldTitlePen = SelectObject(dc, titlePen);
-        MoveToEx(dc, 0, titleHeight, nullptr);
-        LineTo(dc, client.right, titleHeight);
-        SelectObject(dc, oldTitlePen);
-        DeleteObject(titlePen);
     }
 
     if (skin_.IsLoaded()) {
@@ -1627,11 +3046,6 @@ void MainWindow::PaintPanel(HWND panel) {
             RECT pin{ client.right - ui::Scale(40, dpi_), ui::Scale(4, dpi_),
                 client.right - ui::Scale(23, dpi_), ui::Scale(23, dpi_) };
             skin_.DrawFrame(L"ontop", dc, pin, topmost ? 2 : 0);
-        }
-        if (panel == lyricsWindow_) {
-            RECT desk{ client.right - ui::Scale(58, dpi_), ui::Scale(4, dpi_),
-                client.right - ui::Scale(41, dpi_), ui::Scale(23, dpi_) };
-            skin_.DrawFrame(L"desklrc", dc, desk, 0);
         }
         if (panel == playlistWindow_) {
             RECT toolbar{ ui::Scale(6, dpi_), ui::Scale(29, dpi_), ui::Scale(230, dpi_), ui::Scale(45, dpi_) };
@@ -1646,10 +3060,10 @@ void MainWindow::PaintPanel(HWND panel) {
 
     if (panel == lyricsWindow_) {
         const COLORREF lyricSide = skin_.IsLoaded() ? RGB(0, 128, 192) : RGB(115, 157, 181);
-        const COLORREF lyricCurrent = skin_.IsLoaded() ? RGB(0, 255, 0) : RGB(225, 249, 255);
         const int top = ui::Scale(skin_.IsLoaded() ? 29 : 24, dpi_);
         const int bottom = client.bottom - ui::Scale(4, dpi_);
-        const int rowHeight = ui::Scale(36, dpi_);
+        // 行高随面板歌词字号一起缩放（默认 16 号时仍为 36），放大/缩小时间距都一致。
+        const int rowHeight = ui::Scale(std::clamp(settings_.panelLyricsFontSize, 12, 28) + 20, dpi_);
         const int rowCount = std::max(1, (bottom - top) / rowHeight);
         const int currentRow = rowCount / 2;
         const int gridTop = top + std::max(0, (bottom - top - rowCount * rowHeight) / 2);
@@ -1677,9 +3091,17 @@ void MainWindow::PaintPanel(HWND panel) {
             const int rowTop = gridTop + row * rowHeight;
             RECT line{ ui::Scale(18, dpi_), rowTop,
                 client.right - ui::Scale(18, dpi_), rowTop + rowHeight };
-            ui::DrawText(dc, *text, current ? lyricFont_ : normalFont_, line,
-                current ? lyricCurrent : lyricSide,
-                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            if (current) {
+                ui::DrawGradientText(dc, *text, lyricFont_, line,
+                    settings_.lyricsColor, settings_.lyricsColor2, settings_.lyricsColor3,
+                    DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            } else {
+                // 其他歌词不再统一小号：按与当前行的距离按比例缩小。
+                const int distance = std::abs(row - currentRow);
+                HFONT sideFont = distance <= 1 ? lyricSideFont_ : lyricSideFarFont_;
+                ui::DrawText(dc, *text, sideFont, line, lyricSide,
+                    DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            }
         }
     } else if (panel == equalizerWindow_) {
         RECT range{ client.right - ui::Scale(130, dpi_), ui::Scale(26, dpi_),
@@ -1783,7 +3205,64 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_CREATE:
         return CreateControls() ? 0 : -1;
 
+    case WmAppUpdateAvailable: {
+        if (updatePromptShown_ || closing_ || !updateChecker_) {
+            return 0;
+        }
+        const UpdateChecker::Result versions = updateChecker_->GetResult();
+        if (versions.current.empty() || versions.latest.empty()) {
+            return 0;
+        }
+        updatePromptShown_ = true;
+        const bool download = UpdatePromptWindow::ShowModal(hwnd_, versions);
+        if (download) {
+            ShellExecuteW(hwnd_, L"open", L"https://www.zsfks.top/player.php",
+                nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        return 0;
+    }
+
+    case WmAppMetadataReady: {
+        bool changed = false;
+        if (metadataWorker_) {
+            const std::vector<MetadataWorker::Result> results = metadataWorker_->DrainResults();
+            for (const MetadataWorker::Result& result : results) {
+                // 即使已经切到其他列表也保留缓存；只对当前列表按路径重新定位曲目。
+                metadataCache_[result.path] = result.metadata;
+                const AudioTrack* track = playlist_.FindByPath(result.path);
+                if (track != nullptr && !track->metadataLoaded) {
+                    const MediaMetadata& metadata = result.metadata;
+                    changed = playlist_.SetTrackMetadata(track->id, metadata.title, metadata.artist,
+                        metadata.album, metadata.durationSeconds) || changed;
+                }
+            }
+        }
+        if (changed && playlistBox_ != nullptr) {
+            // 不重建列表，保留用户当前选择和滚动位置。
+            InvalidateRect(playlistBox_, nullptr, FALSE);
+        }
+        return 0;
+    }
+
+    case WmAppMediaLibraryChanged:
+        lockking::RefreshSettingsDialogMediaCount(settingsDialog_);
+        // 媒体库目录内文件变化时，自动同步默认播放列表。
+        SyncMediaLibraryToPlaylist();
+        return 0;
+
+    case WmAppApplyMediaLibrary:
+        // 延迟到消息循环中重建监听，避免设置页勾选时同步阻塞界面。
+        mediaLibrary_.SetFolders(settings_.mediaLibraryFolders, settings_.mediaLibraryAutoUpdate,
+            [this] { PostMessageW(hwnd_, WmAppMediaLibraryChanged, 0, 0); });
+        return 0;
+
     case WmAppClearFocus: {
+        // 搜索浮层打开时保持输入焦点，避免点击放大镜后焦点被抢走而无法输入。
+        HWND focus = GetFocus();
+        if (playlistSearchActive_ && searchDialog_ != nullptr && IsWindow(searchDialog_) &&
+            focus != nullptr && IsChild(searchDialog_, focus)) {
+            return 0;
+        }
         HWND target = reinterpret_cast<HWND>(lParam);
         SetFocus(target != nullptr && IsWindow(target) ? target : hwnd_);
         return 0;
@@ -1819,6 +3298,14 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         if (PtInRect(&minimizeIconRect_, point) || PtInRect(&closeIconRect_, point)) {
             return HTCLIENT;
         }
+        // 迷你频谱需要接收客户端点击，不能按标题栏拖动处理。
+        if (miniMode_) {
+            const RECT visualRect{ ui::Scale(133, dpi_), ui::Scale(2, dpi_),
+                ui::Scale(173, dpi_), ui::Scale(23, dpi_) };
+            if (PtInRect(&visualRect, point)) {
+                return HTCLIENT;
+            }
+        }
         if (PtInRect(&titleRect_, point)) {
             HWND child = WindowFromPoint(screen);
             if (child != nullptr && child != hwnd_) {
@@ -1839,6 +3326,15 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 ShowLogoMenu();
                 return 0;
             }
+        }
+        // 点击视觉区域循环切换：梦幻星空 / 频谱分析 / 示波显示。
+        const RECT visualRect = miniMode_
+            ? RECT{ ui::Scale(133, dpi_), ui::Scale(2, dpi_), ui::Scale(173, dpi_), ui::Scale(23, dpi_) }
+            : screenRect_;
+        if (visualRect.right > visualRect.left && PtInRect(&visualRect, point)) {
+            visualMode_ = (visualMode_ + 1) % 3;
+            InvalidateRect(hwnd_, &visualRect, FALSE);
+            return 0;
         }
         break;
     }
@@ -1872,6 +3368,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
             Width(*suggested), Height(*suggested), SWP_NOZORDER | SWP_NOACTIVATE);
         Layout();
+        UpdatePlaylistAddTooltipRect();
         return 0;
     }
 
@@ -1973,6 +3470,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 if (selected >= 0 && selected <= 3) {
                     settings_.playbackMode = static_cast<PlaybackMode>(selected);
                     InvalidateRect(hwnd_, &bottomRect_, FALSE);
+                    SaveSettingsNow();
                 }
             }
             return 0;
@@ -1991,6 +3489,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 settings_.alwaysOnTop = !settings_.alwaysOnTop;
                 ApplyTopmost();
                 UpdateTransportState();
+                SaveSettingsNow();
                 return 0;
             case IDC_LOGO_BUTTON:
                 return 0;
@@ -2023,6 +3522,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 settings_.isMuted = !settings_.isMuted;
                 audio_->SetMuted(settings_.isMuted);
                 UpdateTransportState();
+                SaveSettingsNow();
                 return 0;
             case IDC_EQUALIZER_RESET:
                 ApplyEqualizerPreset(2);
@@ -2032,12 +3532,16 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 audio_->SetEqualizerEnabled(settings_.equalizerEnabled);
                 InvalidateRect(equalizerEnabledButton_, nullptr, FALSE);
                 InvalidateRect(hwnd_, &bottomRect_, FALSE);
+                SaveSettingsNow();
+                return 0;
+            case IDM_SETTINGS:
+                ShowSettingsDialog();
                 return 0;
             default:
                 break;
             }
         }
-        if (id >= IDM_PLAY_SELECTED && id <= IDM_SORT_PATH) {
+        if (id >= IDM_PLAY_SELECTED && id <= IDM_CONVERT_FORMAT) {
             ExecutePlaylistCommand(id);
             return 0;
         }
@@ -2047,6 +3551,9 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_HSCROLL:
         if (reinterpret_cast<HWND>(lParam) == volumeSlider_) {
             UpdateVolumeFromSlider();
+            if (LOWORD(wParam) != TB_THUMBTRACK) {
+                SaveSettingsNow();
+            }
             return 0;
         }
         if (reinterpret_cast<HWND>(lParam) == seekSlider_) {
@@ -2066,6 +3573,9 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         for (int band = 0; band < MediaEnginePlayer::EqualizerBandCount; ++band) {
             if (slider == equalizerSliders_[static_cast<std::size_t>(band)]) {
                 UpdateEqualizerFromSlider(band);
+                if (LOWORD(wParam) != TB_THUMBTRACK) {
+                    SaveSettingsNow();
+                }
                 return 0;
             }
         }
@@ -2077,6 +3587,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             UpdateProgress();
             return 0;
         }
+
         break;
 
     case WmAppMediaEvent:
@@ -2104,8 +3615,35 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
 
-    case WM_CONTEXTMENU:
-        if (reinterpret_cast<HWND>(wParam) == playlistBox_) {
+    case WM_CONTEXTMENU: {
+        const HWND source = reinterpret_cast<HWND>(wParam);
+        if (source == lyricsWindow_) {
+            POINT screen{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            if (screen.x == -1 && screen.y == -1) {
+                GetCursorPos(&screen);
+            }
+            const bool desktopVisible = desktopLyrics_ != nullptr && desktopLyrics_->IsVisible();
+            const bool fullVisible = fullscreenLyrics_ != nullptr && fullscreenLyrics_->IsVisible();
+            HMENU menu = CreatePopupMenu();
+            if (menu != nullptr) {
+                AppendMenuW(menu, MF_STRING | (desktopVisible ? MF_CHECKED : MF_UNCHECKED),
+                    IDM_LYRICS_DESKTOP, L"桌面歌词");
+                AppendMenuW(menu, MF_STRING | (fullVisible ? MF_CHECKED : MF_UNCHECKED),
+                    IDM_LYRICS_FULLSCREEN, L"全屏歌词");
+                SetForegroundWindow(hwnd_);
+                const UINT command = TrackPopupMenu(menu,
+                    TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                    screen.x, screen.y, 0, hwnd_, nullptr);
+                DestroyMenu(menu);
+                if (command == IDM_LYRICS_DESKTOP) {
+                    ToggleDesktopLyrics();
+                } else if (command == IDM_LYRICS_FULLSCREEN) {
+                    ToggleFullscreenLyrics();
+                }
+            }
+            return 0;
+        }
+        if (source == playlistBox_) {
             POINT screen{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             if (screen.x == -1 && screen.y == -1) {
                 const int selected = static_cast<int>(SendMessageW(playlistBox_, LB_GETCURSEL, 0, 0));
@@ -2122,124 +3660,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         break;
+    }
 
     case WM_NOTIFY: {
         const auto* header = reinterpret_cast<const NMHDR*>(lParam);
-        const bool equalizerSlider = header->idFrom >= IDC_EQUALIZER_SLIDER_BASE &&
-            header->idFrom < IDC_EQUALIZER_SLIDER_BASE + MediaEnginePlayer::EqualizerBandCount;
-        if ((header->idFrom == IDC_SEEK_SLIDER || header->idFrom == IDC_VOLUME_SLIDER || equalizerSlider) &&
-            header->code == NM_CUSTOMDRAW) {
-            auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
-            if (draw->dwDrawStage == CDDS_PREPAINT) {
-                return CDRF_NOTIFYPOSTPAINT;
-            }
-            if (draw->dwDrawStage == CDDS_POSTPAINT) {
-                const bool enabled = IsWindowEnabled(header->hwndFrom) != FALSE;
-                const HBRUSH background = CreateSolidBrush(ChromeColor);
-                FillRect(draw->hdc, &draw->rc, background);
-                DeleteObject(background);
-
-                RECT channel{};
-                RECT thumbRect{};
-                SendMessageW(header->hwndFrom, TBM_GETCHANNELRECT, 0, reinterpret_cast<LPARAM>(&channel));
-                SendMessageW(header->hwndFrom, TBM_GETTHUMBRECT, 0, reinterpret_cast<LPARAM>(&thumbRect));
-                if (equalizerSlider) {
-                    const HBRUSH channelBrush = CreateSolidBrush(RGB(0, 64, 48));
-                    FillRect(draw->hdc, &channel, channelBrush);
-                    DeleteObject(channelBrush);
-                } else {
-                    const int centerY = (channel.top + channel.bottom) / 2;
-                    RECT track{ channel.left, centerY - ui::Scale(2, dpi_),
-                        channel.right, centerY + ui::Scale(2, dpi_) };
-                    const HBRUSH trackBrush = CreateSolidBrush(RGB(132, 169, 194));
-                    FillRect(draw->hdc, &track, trackBrush);
-                    DeleteObject(trackBrush);
-                    RECT active = track;
-                    active.right = std::clamp((thumbRect.left + thumbRect.right) / 2, track.left, track.right);
-                    const HBRUSH activeBrush = CreateSolidBrush(RGB(44, 145, 200));
-                    FillRect(draw->hdc, &active, activeBrush);
-                    DeleteObject(activeBrush);
-                }
-
-                const int thumbWidth = ui::Scale(equalizerSlider ? 8 : 7, dpi_);
-                const int thumbHeight = ui::Scale(equalizerSlider ? 8 : 13, dpi_);
-                const int centerX = (thumbRect.left + thumbRect.right) / 2;
-                const int centerY = (thumbRect.top + thumbRect.bottom) / 2;
-                RECT thumb{ centerX - thumbWidth / 2, centerY - thumbHeight / 2,
-                    centerX + thumbWidth / 2, centerY + thumbHeight / 2 };
-                HRGN shape = CreateRoundRectRgn(thumb.left, thumb.top, thumb.right + 1, thumb.bottom + 1,
-                    ui::Scale(3, dpi_), ui::Scale(3, dpi_));
-                SelectClipRgn(draw->hdc, shape);
-                ui::FillGradient(draw->hdc, thumb, enabled ? RGB(100, 207, 245) : RGB(191, 202, 210),
-                    enabled ? RGB(28, 126, 190) : RGB(143, 157, 167), true);
-                SelectClipRgn(draw->hdc, nullptr);
-                DeleteObject(shape);
-                return CDRF_SKIPDEFAULT;
-            }
-            if (draw->dwDrawStage == CDDS_ITEMPREPAINT && draw->dwItemSpec == TBCD_CHANNEL) {
-                if (equalizerSlider) {
-                    if (!skin_.DrawBackground(L"eq_slider", draw->hdc, draw->rc)) {
-                        const HBRUSH channel = CreateSolidBrush(RGB(0, 64, 48));
-                        FillRect(draw->hdc, &draw->rc, channel);
-                        DeleteObject(channel);
-                    }
-                    return CDRF_SKIPDEFAULT;
-                }
-                RECT thumbRect{};
-                SendMessageW(header->hwndFrom, TBM_GETTHUMBRECT, 0, reinterpret_cast<LPARAM>(&thumbRect));
-                const int centerY = (draw->rc.top + draw->rc.bottom) / 2;
-                RECT track{ draw->rc.left, centerY - ui::Scale(2, dpi_),
-                    draw->rc.right, centerY + ui::Scale(2, dpi_) };
-                const HBRUSH trackBrush = CreateSolidBrush(RGB(132, 169, 194));
-                FillRect(draw->hdc, &track, trackBrush);
-                DeleteObject(trackBrush);
-                RECT active = track;
-                active.right = std::clamp((thumbRect.left + thumbRect.right) / 2, track.left, track.right);
-                const wchar_t* fillName = header->idFrom == IDC_SEEK_SLIDER ? L"progress_fill" : L"volume_fill";
-                if (!skin_.IsLoaded() || !skin_.DrawBackground(fillName, draw->hdc, active)) {
-                    const HBRUSH activeBrush = CreateSolidBrush(RGB(44, 145, 200));
-                    FillRect(draw->hdc, &active, activeBrush);
-                    DeleteObject(activeBrush);
-                }
-                return CDRF_SKIPDEFAULT;
-            }
-            if (draw->dwDrawStage == CDDS_ITEMPREPAINT && draw->dwItemSpec == TBCD_THUMB) {
-                const bool enabled = IsWindowEnabled(header->hwndFrom) != FALSE;
-                const bool seekThumb = header->idFrom == IDC_SEEK_SLIDER;
-                const int thumbWidth = ui::Scale(skin_.IsLoaded() ? (equalizerSlider ? 8 : seekThumb ? 10 : 12) : 7, dpi_);
-                const int thumbHeight = ui::Scale(skin_.IsLoaded() ? (equalizerSlider ? 8 : seekThumb ? 10 : 13) : 13, dpi_);
-                const int centerX = (draw->rc.left + draw->rc.right) / 2;
-                const int centerY = (draw->rc.top + draw->rc.bottom) / 2;
-                RECT thumb{ centerX - thumbWidth / 2, centerY - thumbHeight / 2,
-                    centerX + thumbWidth / 2, centerY + thumbHeight / 2 };
-                if (skin_.IsLoaded()) {
-                    const int frame = !enabled ? 3 : (draw->uItemState & CDIS_SELECTED) != 0 ? 2 :
-                        (draw->uItemState & CDIS_HOT) != 0 ? 1 : 0;
-                    const wchar_t* thumbAsset = equalizerSlider ? L"eq_thumb" : seekThumb ? L"progress_thumb" : L"volume_thumb";
-                    const int sourceWidth = equalizerSlider ? 8 : seekThumb ? 10 : 0;
-                    if (skin_.DrawFrame(thumbAsset, draw->hdc, thumb, frame, sourceWidth)) {
-                        return CDRF_SKIPDEFAULT;
-                    }
-                }
-                HRGN shape = CreateRoundRectRgn(thumb.left, thumb.top, thumb.right + 1, thumb.bottom + 1,
-                    ui::Scale(3, dpi_), ui::Scale(3, dpi_));
-                SelectClipRgn(draw->hdc, shape);
-                ui::FillGradient(draw->hdc, thumb, enabled ? RGB(100, 207, 245) : RGB(191, 202, 210),
-                    enabled ? RGB(28, 126, 190) : RGB(143, 157, 167), true);
-                SelectClipRgn(draw->hdc, nullptr);
-                DeleteObject(shape);
-                HPEN border = CreatePen(PS_SOLID, 1, enabled ? RGB(29, 104, 157) : RGB(128, 140, 150));
-                HGDIOBJ oldPen = SelectObject(draw->hdc, border);
-                HGDIOBJ oldBrush = SelectObject(draw->hdc, GetStockObject(HOLLOW_BRUSH));
-                RoundRect(draw->hdc, thumb.left, thumb.top, thumb.right, thumb.bottom,
-                    ui::Scale(3, dpi_), ui::Scale(3, dpi_));
-                SelectObject(draw->hdc, oldBrush);
-                SelectObject(draw->hdc, oldPen);
-                DeleteObject(border);
-                return CDRF_SKIPDEFAULT;
-            }
-            return CDRF_DODEFAULT;
-        }
         if (header->code == TTN_POP && header->hwndFrom == tooltip_) {
             tooltipPlaylistItem_ = -1;
             return 0;
@@ -2258,8 +3682,26 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 info->lpszText = tooltipText_.data();
                 return 0;
             }
+            if (info->hdr.idFrom == IDC_PLAYLIST_ADD_TOOL) {
+                tooltipText_ = L"新建播放列表";
+                info->lpszText = tooltipText_.data();
+                return 0;
+            }
+            if (info->hdr.idFrom == IDC_PLAYLIST_SEARCH_TOOL) {
+                tooltipText_ = playlistSearchActive_ ? L"关闭搜索" : L"搜索歌曲";
+                info->lpszText = tooltipText_.data();
+                return 0;
+            }
+            if (info->hdr.idFrom == IDC_PLAYLIST_INFO_TOOL) {
+                tooltipText_ = settings_.trackInfoPopup ? L"关闭歌曲信息弹窗" : L"开启歌曲信息弹窗";
+                info->lpszText = tooltipText_.data();
+                return 0;
+            }
             HWND control = reinterpret_cast<HWND>(info->hdr.idFrom);
             if (control == playlistBox_) {
+                if (!settings_.trackInfoPopup) {
+                    return 0;
+                }
                 POINT point{};
                 GetCursorPos(&point);
                 ScreenToClient(playlistBox_, &point);
@@ -2288,9 +3730,9 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             } else if (control == closeButton_) {
                 tooltipText_ = L"关闭播放器";
             } else if (control == addFilesButton_) {
-                tooltipText_ = L"添加音乐文件 (Ctrl+O)";
+                tooltipText_ = L"添加音乐文件 (F9)";
             } else if (control == addFolderButton_) {
-                tooltipText_ = L"添加文件夹中的音乐";
+                tooltipText_ = L"添加文件夹中的音乐 (F10)";
             } else if (control == removeButton_) {
                 tooltipText_ = L"移除选中音乐 (Delete)";
             } else if (control == clearButton_) {
@@ -2300,18 +3742,19 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             } else if (control == listButton_) {
                 tooltipText_ = IsWindowVisible(playlistWindow_) ? L"隐藏播放列表窗口" : L"显示播放列表窗口";
             } else if (control == equalizerButton_) {
-                tooltipText_ = IsWindowVisible(equalizerWindow_) ? L"隐藏均衡器窗口" : L"显示均衡器窗口";
+                tooltipText_ = IsWindowVisible(equalizerWindow_) ? L"隐藏均衡器窗口 (F8)" :
+                    L"显示均衡器窗口 (F8)";
             } else if (control == previousButton_) {
-                tooltipText_ = L"上一曲 (Ctrl+←)";
+                tooltipText_ = L"上一曲 (F3)";
             } else if (control == playButton_) {
-                tooltipText_ = audio_ && audio_->IsPlaying() ? L"暂停 (Space)" :
-                    audio_ && audio_->IsPaused() ? L"继续播放 (Space)" : L"播放 (Space)";
+                tooltipText_ = audio_ && audio_->IsPlaying() ? L"暂停 (F1)" :
+                    audio_ && audio_->IsPaused() ? L"继续播放 (F1)" : L"播放 (F1)";
             } else if (control == stopButton_) {
-                tooltipText_ = L"停止播放";
+                tooltipText_ = L"停止播放 (F2)";
             } else if (control == nextButton_) {
-                tooltipText_ = L"下一曲 (Ctrl+→)";
+                tooltipText_ = L"下一曲 (F4)";
             } else if (control == muteButton_) {
-                tooltipText_ = settings_.isMuted ? L"取消静音" : L"静音";
+                tooltipText_ = settings_.isMuted ? L"取消静音 (F7)" : L"静音 (F7)";
             } else if (control == seekSlider_) {
                 tooltipText_ = L"播放进度：点击或拖动定位";
             } else if (control == volumeSlider_) {
@@ -2332,19 +3775,50 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_CLOSE:
+        // 先保存再销毁：DestroyWindow 会先销毁其所有 owned 面板窗口，
+        // 若等到 WM_DESTROY 再保存，面板已不存在，可见性与位置将丢失。
+        if (!settingsSavedOnClose_) {
+            SaveSettings();
+            settingsSavedOnClose_ = true;
+        }
+        // 保存后立即隐藏所有窗口，避免等待音频/媒体库清理时窗口残留在屏幕上。
+        ShowWindow(hwnd_, SW_HIDE);
+        for (PanelKind kind : { PanelKind::Lyrics, PanelKind::Playlist, PanelKind::Equalizer }) {
+            HWND panel = PanelHandle(kind);
+            if (panel != nullptr) {
+                ShowWindow(panel, SW_HIDE);
+            }
+        }
+        if (desktopLyrics_ != nullptr) {
+            desktopLyrics_->Hide();
+        }
+        if (fullscreenLyrics_ != nullptr) {
+            fullscreenLyrics_->Hide();
+        }
         DestroyWindow(hwnd_);
         return 0;
 
     case WM_DESTROY:
         closing_ = true;
+        updateChecker_.reset();
+        metadataWorker_.reset();
+        ShowWindow(hwnd_, SW_HIDE);
         RemoveTrayIcon();
         KillTimer(hwnd_, IDT_UI_TIMER);
         DragAcceptFiles(hwnd_, FALSE);
+        if (!settingsSavedOnClose_) {
+            SaveSettings();
+            settingsSavedOnClose_ = true;
+        }
+        // 先销毁面板，再关闭音频引擎，避免关闭过程中窗口残留。
+        DestroyPanelWindows();
         if (audio_) {
             audio_->Shutdown();
         }
-        SaveSettings();
-        DestroyPanelWindows();
+        mediaLibrary_.Stop();
+        desktopLyrics_.reset();
+        fullscreenLyrics_.reset();
+        settingsDialog_ = nullptr;
         audio_.reset();
         PostQuitMessage(0);
         return 0;
@@ -2406,6 +3880,7 @@ bool MainWindow::CreateControls() {
         !modeCombo_ || !playlistBox_ || !seekSlider_ || !volumeSlider_) {
         return false;
     }
+    metadataWorker_ = std::make_unique<MetadataWorker>(hwnd_);
     UseHandCursorForCombo(modeCombo_);
 
     const HWND fontControls[] = { modeCombo_, playlistBox_, seekSlider_, volumeSlider_ };
@@ -2477,7 +3952,7 @@ bool MainWindow::CreateControls() {
     }
 
     DragAcceptFiles(hwnd_, TRUE);
-    SetTimer(hwnd_, IDT_UI_TIMER, 50, nullptr);
+    SetTimer(hwnd_, IDT_UI_TIMER, 28, nullptr);
 
     if (settings_.playlists.empty()) {
         settings_.playlists.push_back(SavedPlaylist{ L"默认列表", settings_.playlist, settings_.currentTrackPath });
@@ -2498,6 +3973,43 @@ bool MainWindow::CreateControls() {
         return false;
     }
 
+    // 媒体库：加载已保存目录；若启用自动更新则后台监听，变化后回传 UI 线程刷新。
+    mediaLibrary_.SetFolders(settings_.mediaLibraryFolders, settings_.mediaLibraryAutoUpdate,
+        [this] { PostMessageW(hwnd_, WmAppMediaLibraryChanged, 0, 0); });
+
+    // 桌面歌词与全屏歌词窗口（始终创建，按设置决定是否显示）。
+    desktopLyrics_ = std::make_unique<DesktopLyricsWindow>();
+    desktopLyrics_->Create(instance_, settings_.desktopLyrics, [this] {
+        if (desktopLyrics_ != nullptr) {
+            desktopLyrics_->SaveSettings(settings_.desktopLyrics);
+        }
+        settings_.desktopLyrics.visible = false;
+        ApplyDesktopLyrics();
+        SaveSettingsNow();
+        if (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) {
+            CheckDlgButton(settingsDialog_, IDC_LRC_DESKTOP, BST_UNCHECKED);
+        }
+        if (lyricsWindow_ != nullptr) {
+            InvalidateRect(lyricsWindow_, nullptr, FALSE);
+        }
+    });
+    desktopLyrics_->SetLyrics(currentLyric_);
+
+    fullscreenLyrics_ = std::make_unique<FullscreenLyricsWindow>();
+    fullscreenLyrics_->Create(instance_, [this] {
+        settings_.lyricsFullscreen = false;
+        ApplyFullscreen();
+        SaveSettingsNow();
+        if (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) {
+            CheckDlgButton(settingsDialog_, IDC_LRC_FULLSCREEN, BST_UNCHECKED);
+        }
+    });
+    SyncFullscreenLyrics();
+
+    ApplyDesktopLyrics();
+    ApplyFullscreen();
+    ApplyLyricsAutoFit();
+
     Layout();
     UpdateTransportState();
     return true;
@@ -2509,7 +4021,12 @@ void MainWindow::RecreateFonts() {
     boldFont_ = ui::CreateUiFont(dpi_, 9, FW_SEMIBOLD);
     titleFont_ = ui::CreateUiFont(dpi_, 10, FW_SEMIBOLD);
     timeFont_ = ui::CreateUiFont(dpi_, 22, FW_NORMAL, true);
-    lyricFont_ = ui::CreateUiFont(dpi_, 16, FW_SEMIBOLD);
+    const int lyricSize = std::clamp(settings_.panelLyricsFontSize, 12, 28);
+    lyricFont_ = ui::CreateUiFont(dpi_, lyricSize, FW_SEMIBOLD);
+    lyricSideFont_ = ui::CreateUiFont(dpi_,
+        std::max(9, static_cast<int>(std::lround(lyricSize * 0.8))), FW_NORMAL);
+    lyricSideFarFont_ = ui::CreateUiFont(dpi_,
+        std::max(9, static_cast<int>(std::lround(lyricSize * 0.65))), FW_NORMAL);
     smallFont_ = ui::CreateUiFont(dpi_, 8, FW_NORMAL);
     monoFont_ = ui::CreateUiFont(dpi_, 8, FW_NORMAL, true);
 
@@ -2531,7 +4048,8 @@ void MainWindow::RecreateFonts() {
 }
 
 void MainWindow::DeleteFonts() {
-    HFONT* fonts[] = { &normalFont_, &boldFont_, &titleFont_, &timeFont_, &lyricFont_, &smallFont_, &monoFont_ };
+    HFONT* fonts[] = { &normalFont_, &boldFont_, &titleFont_, &timeFont_, &lyricFont_,
+        &lyricSideFont_, &lyricSideFarFont_, &smallFont_, &monoFont_ };
     for (HFONT* font : fonts) {
         if (*font != nullptr) {
             DeleteObject(*font);
@@ -2545,8 +4063,9 @@ void MainWindow::ShowLogoMenu() {
     if (menu == nullptr) {
         return;
     }
-    AppendMenuW(menu, MF_STRING, IDC_ADD_FILES_BUTTON, L"添加音乐文件...\tCtrl+O");
+    AppendMenuW(menu, MF_STRING, IDC_ADD_FILES_BUTTON, L"添加音乐文件...\tF9");
     AppendMenuW(menu, MF_STRING, IDC_ADD_FOLDER_BUTTON, L"添加文件夹...");
+    AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"设置...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (IsWindowVisible(lyricsWindow_) ? MF_CHECKED : MF_UNCHECKED),
         IDC_LYRICS_BUTTON, L"歌词窗口");
@@ -2565,8 +4084,6 @@ void MainWindow::ShowLogoMenu() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (settings_.alwaysOnTop ? MF_CHECKED : MF_UNCHECKED),
         IDC_PIN_BUTTON, L"窗口置顶");
-    AppendMenuW(menu, MF_STRING, IDM_ASSOCIATE_MEDIA, L"关联音视频图标和打开方式...");
-    AppendMenuW(menu, MF_STRING, IDM_ABOUT_PLAYER, L"关于播放器");
     AppendMenuW(menu, MF_STRING, IDC_CLOSE_BUTTON, L"退出播放器");
 
     RECT windowRect{};
@@ -2704,26 +4221,303 @@ void MainWindow::ToggleMiniMode() {
     }
     Layout();
     InvalidateRect(hwnd_, nullptr, FALSE);
+    SaveSettingsNow();
 }
 
 void MainWindow::UpdateSpectrum() {
     std::array<float, MediaEnginePlayer::SpectrumBandCount> target{};
-    if (audio_ && audio_->IsLoaded()) {
+    const bool playing = audio_ && audio_->IsLoaded() && audio_->IsPlaying();
+    if (playing) {
         target = audio_->GetSpectrum();
     }
+    bool active = playing;
     for (std::size_t band = 0; band < spectrum_.size(); ++band) {
         const float value = std::isfinite(target[band]) ? std::clamp(target[band], 0.0f, 1.0f) : 0.0f;
-        const float smoothing = value > spectrum_[band] ? 0.34f : 0.16f;
+        const float smoothing = value > spectrum_[band] ? 0.65f : 0.26f;
         spectrum_[band] += (value - spectrum_[band]) * smoothing;
         if (std::fabs(value - spectrum_[band]) < 0.002f) {
             spectrum_[band] = value;
         }
+        if (spectrum_[band] > 0.001f) {
+            active = true;
+        }
+        spectrumPeaks_[band] = std::max(spectrum_[band], spectrumPeaks_[band] - 0.015f);
+    }
+    if (playing) {
+        visualTime_ += 0.04f;
+    }
+
+    // 采样时域波形，保留最近若干帧形成示波残影。
+    if (playing) {
+        const auto waveform = audio_->GetWaveform();
+        auto& trace = scopeTraces_[static_cast<std::size_t>(scopeTraceNext_)];
+        for (int i = 0; i < ScopePointCount; ++i) {
+            const std::size_t source = static_cast<std::size_t>(i) * waveform.size() /
+                static_cast<std::size_t>(ScopePointCount);
+            trace[static_cast<std::size_t>(i)] = std::clamp(waveform[source], -1.0f, 1.0f);
+        }
+        scopeTraceNext_ = (scopeTraceNext_ + 1) % ScopeTraceCount;
+        scopeTraceCount_ = std::min(scopeTraceCount_ + 1, ScopeTraceCount);
+    }
+    // 未播放且频谱已归零时不再重绘，空闲状态不占用 UI 线程。
+    if (active || spectrumSliderActive_) {
+        if (seekSlider_ != nullptr) {
+            ui::SetSliderSpectrum(seekSlider_, spectrum_.data(), spectrumPeaks_.data(),
+                static_cast<int>(spectrum_.size()));
+        }
+    }
+    spectrumSliderActive_ = active;
+    if (!active) {
+        return;
     }
     if (!miniMode_) {
         InvalidateRect(hwnd_, &screenRect_, FALSE);
     } else {
         RECT visual{ ui::Scale(133, dpi_), ui::Scale(2, dpi_), ui::Scale(173, dpi_), ui::Scale(23, dpi_) };
         InvalidateRect(hwnd_, &visual, FALSE);
+    }
+}
+
+void MainWindow::EnsureVisualBuffer(HDC dc, int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    if (visualDc_ != nullptr && visualWidth_ == width && visualHeight_ == height) {
+        return;
+    }
+    ReleaseVisualBuffer();
+    visualDc_ = CreateCompatibleDC(dc);
+    if (visualDc_ == nullptr) {
+        return;
+    }
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    visualBitmap_ = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (visualBitmap_ == nullptr) {
+        DeleteDC(visualDc_);
+        visualDc_ = nullptr;
+        return;
+    }
+    visualBits_ = bits;
+    visualOldBitmap_ = SelectObject(visualDc_, visualBitmap_);
+    visualWidth_ = width;
+    visualHeight_ = height;
+}
+
+void MainWindow::ReleaseVisualBuffer() {
+    if (visualDc_ != nullptr) {
+        if (visualOldBitmap_ != nullptr) {
+            SelectObject(visualDc_, visualOldBitmap_);
+        }
+        DeleteDC(visualDc_);
+        visualDc_ = nullptr;
+    }
+    if (visualBitmap_ != nullptr) {
+        DeleteObject(visualBitmap_);
+        visualBitmap_ = nullptr;
+    }
+    visualOldBitmap_ = nullptr;
+    visualBits_ = nullptr;
+    visualWidth_ = 0;
+    visualHeight_ = 0;
+}
+
+void MainWindow::DrawSpectrumVariant(HDC dc, const RECT& area, bool usingSkin) {
+    const int w = Width(area);
+    const int h = Height(area);
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    switch (visualMode_ % 3) {
+    case 1:
+        DrawSpectrumBars(dc, area);
+        break;
+    case 2:
+        DrawOscilloscope(dc, area);
+        break;
+    default:
+        DrawClassicPillars(dc, area, usingSkin);
+        break;
+    }
+}
+
+// 第一版立柱频谱：18 根粗柱，柱顶带高亮。
+void MainWindow::DrawClassicPillars(HDC dc, const RECT& area, bool usingSkin) {
+    const int w = Width(area);
+    const int h = Height(area);
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    constexpr std::size_t bands = 18;
+    std::array<float, bands> values{};
+    for (std::size_t band = 0; band < bands; ++band) {
+        const std::size_t begin = band * spectrum_.size() / bands;
+        const std::size_t end = (band + 1) * spectrum_.size() / bands;
+        float value = 0.0f;
+        for (std::size_t source = begin; source < end; ++source) {
+            value = std::max(value, spectrum_[source]);
+        }
+        values[band] = std::clamp(value, 0.0f, 1.0f);
+    }
+
+    const COLORREF barColor = usingSkin ? RGB(0, 196, 128) : RGB(40, 178, 218);
+    const COLORREF capColor = usingSkin ? RGB(255, 255, 255) : RGB(137, 238, 255);
+    const int gap = std::max(1, ui::Scale(1, dpi_));
+    const HBRUSH barBrush = CreateSolidBrush(barColor);
+    const HBRUSH capBrush = CreateSolidBrush(capColor);
+    for (std::size_t band = 0; band < bands; ++band) {
+        const int left = area.left + static_cast<int>(band) * w / static_cast<int>(bands);
+        const int right = area.left + static_cast<int>(band + 1) * w / static_cast<int>(bands) - gap;
+        if (right <= left) {
+            continue;
+        }
+        const int magnitude = std::clamp(static_cast<int>(std::lround(values[band] * h)), 0, h);
+        if (magnitude <= 0) {
+            continue;
+        }
+        RECT bar{ left, area.bottom - magnitude, right, area.bottom };
+        FillRect(dc, &bar, barBrush);
+        RECT cap{ bar.left, bar.top, bar.right, std::min(bar.bottom, bar.top + gap) };
+        FillRect(dc, &cap, capBrush);
+    }
+    DeleteObject(capBrush);
+    DeleteObject(barBrush);
+}
+
+// 频谱分析：细密频带 + 自底向上蓝→黄→红的渐变 + 白色峰值点。
+void MainWindow::DrawSpectrumBars(HDC dc, const RECT& area) {
+    const int w = Width(area);
+    const int h = Height(area);
+    EnsureVisualBuffer(dc, w, h);
+    if (visualBits_ == nullptr) {
+        return;
+    }
+    auto* pixels = static_cast<std::uint32_t*>(visualBits_);
+    std::fill(pixels, pixels + static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0u);
+
+    const auto palette = [](float t) -> std::uint32_t {
+        float r = 0.0f;
+        float g = 0.0f;
+        float b = 0.0f;
+        if (t < 0.4f) {
+            const float k = std::clamp(t / 0.4f, 0.0f, 1.0f);
+            r = 255.0f * k;
+            g = 128.0f + 127.0f * k;
+            b = 255.0f * (1.0f - k);
+        } else {
+            const float k = std::clamp((t - 0.4f) / 0.6f, 0.0f, 1.0f);
+            r = 255.0f;
+            g = 255.0f * (1.0f - k);
+            b = 128.0f * k;
+        }
+        return (static_cast<std::uint32_t>(r + 0.5f) << 16) |
+            (static_cast<std::uint32_t>(g + 0.5f) << 8) |
+            static_cast<std::uint32_t>(b + 0.5f);
+    };
+
+    std::vector<std::uint32_t> rowColor(static_cast<std::size_t>(h));
+    for (int y = 0; y < h; ++y) {
+        const float t = h > 1 ? static_cast<float>(h - 1 - y) / static_cast<float>(h - 1) : 0.0f;
+        rowColor[static_cast<std::size_t>(y)] = palette(t);
+    }
+
+    // 连续频谱：逐像素采样频段，形成平滑的渐变填充带，不再显示为一根根立柱。
+    const int bandCount = static_cast<int>(spectrum_.size());
+    const int seed = static_cast<int>(visualTime_ * 8.0f);
+    std::vector<float> values(static_cast<std::size_t>(w));
+    std::vector<float> peaks(static_cast<std::size_t>(w));
+    float frameMax = 0.0f;
+    for (int x = 0; x < w; ++x) {
+        const float position = w > 1
+            ? static_cast<float>(x) * static_cast<float>(bandCount - 1) / static_cast<float>(w - 1)
+            : 0.0f;
+        const int low = std::clamp(static_cast<int>(position), 0, bandCount - 1);
+        const int high = std::min(low + 1, bandCount - 1);
+        const float fraction = position - static_cast<float>(low);
+        float value = spectrum_[static_cast<std::size_t>(low)] * (1.0f - fraction) +
+            spectrum_[static_cast<std::size_t>(high)] * fraction;
+        float peak = spectrumPeaks_[static_cast<std::size_t>(low)] * (1.0f - fraction) +
+            spectrumPeaks_[static_cast<std::size_t>(high)] * fraction;
+        // 低频抖动，避免顶部轮廓过于死板。
+        const float jitter = 0.97f + 0.06f * VisualHash(x / 3, seed);
+        value = std::clamp(value * jitter, 0.0f, 1.0f);
+        peak = std::clamp(peak * jitter, 0.0f, 1.0f);
+        // 提高动态范围，让响亮的频带能顶到渐变的红/粉区域。
+        value = std::pow(value, 0.82f) * 1.45f;
+        peak = std::pow(peak, 0.82f) * 1.45f;
+        values[static_cast<std::size_t>(x)] = value;
+        peaks[static_cast<std::size_t>(x)] = peak;
+        frameMax = std::max(frameMax, std::max(value, peak));
+    }
+    // 整帧自适应缩放：最高点压到 96%，顶部留出空余，
+    // 这样响亮的峰值不会被上限削平，始终保留起伏轮廓。
+    const float normalization = frameMax > 0.96f ? (0.96f / frameMax) : 1.0f;
+    const int maxHeight = std::max(1, static_cast<int>(h * 0.9f));
+    for (int x = 0; x < w; ++x) {
+        const float value = std::min(values[static_cast<std::size_t>(x)] * normalization, 1.0f);
+        const float peak = std::min(peaks[static_cast<std::size_t>(x)] * normalization, 1.0f);
+        const int columnHeight = std::clamp(static_cast<int>(std::lround(value * maxHeight)), 0, maxHeight);
+        const int peakOffset = std::clamp(static_cast<int>(std::lround(peak * maxHeight)), 0, maxHeight);
+        const int peakRow = h - 1 - peakOffset;
+        const std::size_t column = static_cast<std::size_t>(x);
+        for (int y = h - columnHeight; y < h; ++y) {
+            // 只画频谱带，背景保持透明，让播放器底色透出来。
+            pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + column] =
+                rowColor[static_cast<std::size_t>(y)] | 0xFF000000u;
+        }
+        if (peak > value + 0.02f && peakRow < h - columnHeight) {
+            pixels[static_cast<std::size_t>(peakRow) * static_cast<std::size_t>(w) + column] =
+                0xFFFFFFFFu;
+        }
+    }
+    BLENDFUNCTION blend{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    AlphaBlend(dc, area.left, area.top, w, h, visualDc_, 0, 0, w, h, blend);
+}
+
+// 示波显示：真实时域波形 + 逐渐变暗的青色残影。
+void MainWindow::DrawOscilloscope(HDC dc, const RECT& area) {
+    const int w = Width(area);
+    const int h = Height(area);
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    if (scopeTraceCount_ <= 0) {
+        return;
+    }
+
+    const int mid = area.top + h / 2;
+    const int amplitude = std::max(1, static_cast<int>(h * 0.44f * 1.7f));
+    std::vector<POINT> points(static_cast<std::size_t>(ScopePointCount));
+    for (int traceIndex = 0; traceIndex < scopeTraceCount_; ++traceIndex) {
+        const int index = (scopeTraceNext_ - scopeTraceCount_ + traceIndex + ScopeTraceCount) % ScopeTraceCount;
+        const auto& trace = scopeTraces_[static_cast<std::size_t>(index)];
+        // 越新的波形越亮，叠加出荧光残影。
+        const float strength = 0.25f + 0.75f *
+            static_cast<float>(traceIndex + 1) / static_cast<float>(scopeTraceCount_);
+        const COLORREF color = RGB(
+            static_cast<int>(80.0f * strength * strength),
+            static_cast<int>(25.0f + 230.0f * strength),
+            static_cast<int>(35.0f + 220.0f * strength));
+        for (int i = 0; i < ScopePointCount; ++i) {
+            const int x = area.left + (ScopePointCount > 1
+                ? i * (w - 1) / (ScopePointCount - 1) : 0);
+            const long long rawY = static_cast<long long>(mid) -
+                static_cast<long long>(std::lround(trace[static_cast<std::size_t>(i)] * amplitude));
+            const int y = std::clamp(static_cast<int>(rawY),
+                static_cast<int>(area.top), static_cast<int>(area.bottom) - 1);
+            points[static_cast<std::size_t>(i)] = POINT{ x, y };
+        }
+        const HPEN pen = CreatePen(PS_SOLID, 1, color);
+        const HGDIOBJ oldPen = SelectObject(dc, pen);
+        Polyline(dc, points.data(), static_cast<int>(points.size()));
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
     }
 }
 
@@ -2781,7 +4575,8 @@ void MainWindow::LayoutSkin() {
         place(minimizeButton_, 0, 0, 0, 0, false);
         place(miniButton_, 230, 4, 247, 23);
         place(closeButton_, 0, 0, 0, 0, false);
-        place(seekSlider_, 5, 112, 265, 122);
+        // 稍微下移，避免和上方横线太挤。
+        place(seekSlider_, 5, 114, 265, 124);
         place(playButton_, 10, 130, 40, 160);
         place(stopButton_, 43, 134, 65, 156);
         place(previousButton_, 75, 134, 97, 156);
@@ -2826,32 +4621,9 @@ void MainWindow::PaintSkinMainContent(HDC dc) {
 
     RECT visual = rect(8, 52, 168, 108);
     const HBRUSH black = CreateSolidBrush(RGB(0, 0, 0));
-    const HBRUSH empty = CreateSolidBrush(RGB(0, 38, 70));
-    const HBRUSH peak = CreateSolidBrush(RGB(255, 255, 255));
     FillRect(dc, &visual, black);
-    constexpr std::size_t bands = 18;
-    for (std::size_t band = 0; band < bands; ++band) {
-        const std::size_t begin = band * spectrum_.size() / bands;
-        const std::size_t end = (band + 1) * spectrum_.size() / bands;
-        float value = 0.0f;
-        for (std::size_t source = begin; source < end; ++source) {
-            value = std::max(value, spectrum_[source]);
-        }
-        RECT bar{ visual.left + static_cast<int>(band) * Width(visual) / static_cast<int>(bands), visual.top,
-            visual.left + static_cast<int>(band + 1) * Width(visual) / static_cast<int>(bands) - ui::Scale(1, dpi_),
-            visual.bottom };
-        FillRect(dc, &bar, empty);
-        const int activeHeight = std::clamp(static_cast<int>(std::lround(value * Height(bar))), 0, Height(bar));
-        if (activeHeight > 0) {
-            RECT active{ bar.left, bar.bottom - activeHeight, bar.right, bar.bottom };
-            ui::FillGradient(dc, active, RGB(255, 0, 128), RGB(0, 128, 255), true);
-            RECT cap{ active.left, active.top, active.right, std::min(active.bottom, active.top + ui::Scale(1, dpi_)) };
-            FillRect(dc, &cap, peak);
-        }
-    }
-    DeleteObject(peak);
-    DeleteObject(empty);
     DeleteObject(black);
+    DrawSpectrumVariant(dc, visual, true);
 
     const std::wstring time = ui::FormatTime(positionSeconds_);
     const int digitWidth = ui::Scale(10, dpi_);
@@ -2937,14 +4709,7 @@ void MainWindow::Paint() {
         const HBRUSH background = CreateSolidBrush(usingSkin ? RGB(0, 0, 0) : ChromeColor);
         FillRect(dc, &visual, background);
         DeleteObject(background);
-        const HBRUSH bars = CreateSolidBrush(usingSkin ? RGB(0, 196, 128) : RGB(44, 181, 222));
-        for (int band = 0; band < 10; ++band) {
-            const int barHeight = std::clamp(static_cast<int>(spectrum_[band * 2] * Height(visual)), 1, Height(visual));
-            RECT bar{ visual.left + band * 4, visual.bottom - barHeight,
-                visual.left + band * 4 + 2, visual.bottom };
-            FillRect(dc, &bar, bars);
-        }
-        DeleteObject(bars);
+        DrawSpectrumVariant(dc, visual, usingSkin);
         BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, oldBitmap);
         DeleteObject(bitmap);
@@ -3007,39 +4772,7 @@ void MainWindow::Paint() {
 
     RECT spectrumRect{ screenRect_.left + ui::Scale(4, dpi_), screenRect_.top + ui::Scale(4, dpi_),
         screenRect_.left + ui::Scale(160, dpi_), screenRect_.bottom - ui::Scale(21, dpi_) };
-    const HBRUSH activeBrush = CreateSolidBrush(RGB(40, 178, 218));
-    const HBRUSH capBrush = CreateSolidBrush(usingSkin ? RGB(255, 255, 255) : RGB(137, 238, 255));
-    constexpr std::size_t displayedBands = 18;
-    for (std::size_t band = 0; band < displayedBands; ++band) {
-        const std::size_t sourceStart = band * spectrum_.size() / displayedBands;
-        const std::size_t sourceEnd = (band + 1) * spectrum_.size() / displayedBands;
-        float value = 0.0f;
-        for (std::size_t source = sourceStart; source < sourceEnd; ++source) {
-            value = std::max(value, spectrum_[source]);
-        }
-        RECT bar{ spectrumRect.left + static_cast<int>(band) * Width(spectrumRect) /
-                static_cast<int>(displayedBands), spectrumRect.top,
-            spectrumRect.left + static_cast<int>(band + 1) * Width(spectrumRect) /
-                static_cast<int>(displayedBands) - ui::Scale(1, dpi_), spectrumRect.bottom };
-        if (bar.right <= bar.left) {
-            continue;
-        }
-        const int activeHeight = std::clamp(static_cast<int>(std::lround(value * Height(bar))),
-            0, Height(bar));
-        if (activeHeight > 0) {
-            RECT active{ bar.left, bar.bottom - activeHeight, bar.right, bar.bottom };
-            if (usingSkin) {
-                ui::FillGradient(dc, active, RGB(255, 0, 128), RGB(0, 128, 255), true);
-            } else {
-                FillRect(dc, &active, activeBrush);
-            }
-            RECT cap{ active.left, active.top, active.right,
-                std::min(active.bottom, active.top + ui::Scale(1, dpi_)) };
-            FillRect(dc, &cap, capBrush);
-        }
-    }
-    DeleteObject(capBrush);
-    DeleteObject(activeBrush);
+    DrawSpectrumVariant(dc, spectrumRect, usingSkin);
 
     BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
     SelectObject(dc, oldBitmap);
@@ -3349,6 +5082,18 @@ void MainWindow::DrawListItem(const DRAWITEMSTRUCT& item) const {
         foreground = current ? RGB(0, 255, 0) : selected ? RGB(255, 255, 255) : RGB(0, 128, 255);
         secondary = RGB(192, 128, 32);
     }
+    // 搜索时高亮匹配项、淡化其它项。
+    if (!playlistSearch_.empty() && !selected) {
+        const bool match = ContainsIgnoreCase(track->DisplayName(), playlistSearch_) ||
+            ContainsIgnoreCase(track->filePath, playlistSearch_);
+        if (match) {
+            background = RGB(20, 78, 96);
+            foreground = RGB(196, 248, 255);
+        } else {
+            foreground = RGB(96, 118, 132);
+            secondary = RGB(78, 96, 108);
+        }
+    }
     const HBRUSH brush = CreateSolidBrush(background);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
@@ -3423,9 +5168,16 @@ void MainWindow::RefreshPlaylist(bool selectCurrent) {
         return;
     }
     const auto oldSelection = SelectedIds();
+    // 重建列表会把滚动位置重置到顶部，先记下原位置，保证播放时列表不跳动。
+    const int previousTop = static_cast<int>(SendMessageW(playlistBox_, LB_GETTOPINDEX, 0, 0));
     SendMessageW(playlistBox_, WM_SETREDRAW, FALSE, 0);
     SendMessageW(playlistBox_, LB_RESETCONTENT, 0, 0);
     for (const AudioTrack& track : playlist_.Tracks()) {
+        if (!playlistSearch_.empty() &&
+            !ContainsIgnoreCase(track.DisplayName(), playlistSearch_) &&
+            !ContainsIgnoreCase(track.filePath, playlistSearch_)) {
+            continue;
+        }
         const int index = static_cast<int>(SendMessageW(playlistBox_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"")));
         if (index >= 0) {
             SendMessageW(playlistBox_, LB_SETITEMDATA, index, static_cast<LPARAM>(track.id));
@@ -3438,9 +5190,18 @@ void MainWindow::RefreshPlaylist(bool selectCurrent) {
     }
     SendMessageW(playlistBox_, WM_SETREDRAW, TRUE, 0);
     if (selectCurrent && playlist_.CurrentTrack()) {
-        const int index = playlist_.CurrentIndex();
-        if (index >= 0) {
-            SendMessageW(playlistBox_, LB_SETTOPINDEX, std::max(0, index - 3), 0);
+        // 搜索过滤后，列表索引与播放列表索引不再一致，按曲目 id 定位。
+        const std::uint64_t currentId = playlist_.CurrentId();
+        const int count = static_cast<int>(SendMessageW(playlistBox_, LB_GETCOUNT, 0, 0));
+        for (int i = 0; i < count; ++i) {
+            if (static_cast<std::uint64_t>(SendMessageW(playlistBox_, LB_GETITEMDATA, i, 0)) == currentId) {
+                // 当前曲目仍在可视范围内时保持原滚动位置；只有看不见时才滚动到它附近。
+                const int visible = PlaylistVisibleCount();
+                const int top = (i < previousTop || i >= previousTop + visible) ?
+                    std::max(0, i - 3) : previousTop;
+                SendMessageW(playlistBox_, LB_SETTOPINDEX, top, 0);
+                break;
+            }
         }
     }
     InvalidateRect(playlistBox_, nullptr, TRUE);
@@ -3449,20 +5210,23 @@ void MainWindow::RefreshPlaylist(bool selectCurrent) {
 }
 
 void MainWindow::UpdateTrackDurations() {
+    std::vector<std::wstring> missing;
     for (const AudioTrack& track : playlist_.Tracks()) {
         if (track.metadataLoaded) {
             continue;
         }
         const auto cached = metadataCache_.find(track.filePath);
-        MediaMetadata metadata;
-        if (cached != metadataCache_.end()) {
-            metadata = cached->second;
-        } else {
-            metadata = MediaEnginePlayer::QueryMetadata(track.filePath);
-            metadataCache_[track.filePath] = metadata;
+        if (cached == metadataCache_.end()) {
+            missing.push_back(track.filePath);
+            continue;
         }
+        const MediaMetadata& metadata = cached->second;
         playlist_.SetTrackMetadata(track.id, metadata.title, metadata.artist,
             metadata.album, metadata.durationSeconds);
+    }
+    // 一次性提交完整批次，避免工作线程在逐项入队期间误判队列已经读完。
+    if (metadataWorker_ && !missing.empty()) {
+        metadataWorker_->RequestBatch(missing);
     }
 }
 
@@ -3470,19 +5234,22 @@ void MainWindow::LoadLyrics(const AudioTrack* track) {
     lyrics_ = track ? LrcReader::LoadForTrack(track->filePath) : std::vector<LrcLine>{};
     lastLyricIndex_ = -2;
     UpdateLyrics(0.0);
+    // 歌词载入时按最长一句调整一次宽度（高度不变），之后不再随播放进度改变。
+    AutoFitLyricsPanel();
 }
 
 void MainWindow::UpdateLyrics(double position) {
     if (lyrics_.empty()) {
         if (lastLyricIndex_ != -1) {
             previousLyric_.clear();
-            currentLyric_ = playlist_.CurrentTrack() ? L"未找到同名 LRC 歌词" : L"添加本地音乐，开始聆听";
-            nextLyric_ = playlist_.CurrentTrack() ? L"将歌词文件与音乐放在同一目录即可显示" : L"支持 MP3 / WAV / FLAC / WMA / M4A / AAC";
+            currentLyric_ = playlist_.CurrentTrack() ? L"未搜索到歌词" : L"添加本地音乐，开始聆听";
+            nextLyric_ = playlist_.CurrentTrack() ? L"" : L"支持 MP3 / WAV / FLAC / WMA / M4A / AAC";
             lastLyricIndex_ = -1;
             InvalidateRect(hwnd_, &screenRect_, FALSE);
             if (lyricsWindow_ != nullptr) {
                 InvalidateRect(lyricsWindow_, nullptr, FALSE);
             }
+            SyncLyricsWindows();
         }
         return;
     }
@@ -3505,6 +5272,7 @@ void MainWindow::UpdateLyrics(double position) {
     if (lyricsWindow_ != nullptr) {
         InvalidateRect(lyricsWindow_, nullptr, FALSE);
     }
+    SyncLyricsWindows();
 }
 
 void MainWindow::ResetPlaybackDisplay() {
@@ -3538,6 +5306,10 @@ void MainWindow::UpdateProgress() {
     if (!audio_ || !audio_->IsLoaded()) {
         return;
     }
+    // 暂停或停止时不再按 50ms 刷新进度与时间，减少空闲重绘。
+    if (!audio_->IsPlaying() && !seeking_) {
+        return;
+    }
     durationSeconds_ = audio_->Duration();
     if (!seeking_) {
         positionSeconds_ = std::clamp(audio_->CurrentTime(), 0.0, durationSeconds_ > 0.0 ? durationSeconds_ : 0.0);
@@ -3550,6 +5322,415 @@ void MainWindow::UpdateProgress() {
     EnableWindow(seekSlider_, durationSeconds_ > 0.0);
     InvalidateRect(hwnd_, &screenRect_, FALSE);
     InvalidateRect(hwnd_, &bottomRect_, FALSE);
+}
+
+// ===========================================================================
+// 设置 / 媒体库 / 桌面歌词 / 全屏歌词 接线
+// ===========================================================================
+
+AppSettings& MainWindow::MutableSettings() {
+    return settings_;
+}
+
+const AppSettings& MainWindow::Settings() const {
+    return settings_;
+}
+
+std::size_t MainWindow::MediaLibraryTrackCount() const {
+    return mediaLibrary_.TrackCount();
+}
+
+void MainWindow::SetSettingsDialog(HWND dialog) {
+    settingsDialog_ = dialog;
+}
+
+void MainWindow::SaveSettingsNow() {
+    // 操作完成后立即落盘，避免退出或异常时丢失设置。
+    if (hwnd_ != nullptr && !settingsSavedOnClose_) {
+        SaveSettings();
+    }
+}
+
+void MainWindow::ShowSettingsDialog() {
+    if (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) {
+        SetForegroundWindow(settingsDialog_);
+        return;
+    }
+    lockking::ShowSettingsDialog(instance_, hwnd_, this);
+}
+
+void MainWindow::ApplyMediaLibrary() {
+    PostMessageW(hwnd_, WmAppApplyMediaLibrary, 0, 0);
+    RefreshSettingsDialogMediaCount(settingsDialog_);
+}
+
+void MainWindow::AddMediaLibraryToPlaylist() {
+    // 媒体库只针对“默认列表”（索引 0）。若当前不在默认列表，则写入其已保存内容，
+    // 避免切换列表打断正在播放的内容。
+    const std::vector<AudioTrack> tracks = mediaLibrary_.SnapshotTracks();
+    if (tracks.empty() || settings_.playlists.empty()) {
+        return;
+    }
+    constexpr int kDefaultPlaylist = 0;
+    if (currentPlaylistIndex_ == kDefaultPlaylist) {
+        std::vector<std::wstring> paths;
+        paths.reserve(tracks.size());
+        for (const AudioTrack& track : tracks) {
+            if (playlist_.FindByPath(track.filePath) == nullptr) {
+                paths.push_back(track.filePath);
+            }
+        }
+        if (paths.empty()) {
+            return;
+        }
+        playlist_.AddFiles(paths);
+        UpdateTrackDurations();
+        RefreshPlaylist();
+    } else {
+        SavedPlaylist& saved = settings_.playlists[0];
+        int added = 0;
+        for (const AudioTrack& track : tracks) {
+            bool exists = false;
+            for (const std::wstring& path : saved.tracks) {
+                if (_wcsicmp(path.c_str(), track.filePath.c_str()) == 0) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                saved.tracks.push_back(track.filePath);
+                ++added;
+            }
+        }
+        if (added > 0) {
+            settingsStore_.Save(settings_);
+        }
+    }
+    statusText_ = L"媒体库已加入默认列表";
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::SyncMediaLibraryToPlaylist() {
+    if (!settings_.mediaLibraryAutoUpdate || settings_.mediaLibraryFolders.empty() ||
+        settings_.playlists.empty()) {
+        return;
+    }
+    const std::vector<AudioTrack> tracks = mediaLibrary_.SnapshotTracks();
+    if (tracks.empty()) {
+        // 目录暂时不可用时不执行删除，避免误删播放列表内容。
+        return;
+    }
+    const auto folderMatches = [this](const std::wstring& path, std::wstring* matchedFolder) {
+        for (const std::wstring& raw : settings_.mediaLibraryFolders) {
+            std::wstring folder = raw;
+            while (!folder.empty() && (folder.back() == L'\\' || folder.back() == L'/')) {
+                folder.pop_back();
+            }
+            if (folder.empty() || path.size() < folder.size()) {
+                continue;
+            }
+            if (_wcsnicmp(path.c_str(), folder.c_str(), folder.size()) != 0) {
+                continue;
+            }
+            if (path.size() == folder.size() || path[folder.size()] == L'\\' ||
+                path[folder.size()] == L'/') {
+                if (matchedFolder != nullptr) {
+                    *matchedFolder = folder;
+                }
+                return true;
+            }
+        }
+        return false;
+    };
+
+    constexpr int kDefaultPlaylist = 0;
+    if (currentPlaylistIndex_ == kDefaultPlaylist) {
+        std::vector<std::wstring> addPaths;
+        for (const AudioTrack& track : tracks) {
+            if (playlist_.FindByPath(track.filePath) == nullptr) {
+                addPaths.push_back(track.filePath);
+            }
+        }
+        std::vector<std::uint64_t> removeIds;
+        for (const AudioTrack& track : playlist_.Tracks()) {
+            std::wstring folder;
+            if (!folderMatches(track.filePath, &folder)) {
+                continue;
+            }
+            if (GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                continue;
+            }
+            if (GetFileAttributesW(track.filePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                removeIds.push_back(track.id);
+            }
+        }
+        if (addPaths.empty() && removeIds.empty()) {
+            return;
+        }
+        if (!addPaths.empty()) {
+            playlist_.AddFiles(addPaths);
+            UpdateTrackDurations();
+        }
+        if (!removeIds.empty()) {
+            playlist_.RemoveIds(removeIds);
+        }
+        RefreshPlaylist();
+    } else {
+        SavedPlaylist& saved = settings_.playlists[kDefaultPlaylist];
+        bool changed = false;
+        for (const AudioTrack& track : tracks) {
+            bool exists = false;
+            for (const std::wstring& path : saved.tracks) {
+                if (_wcsicmp(path.c_str(), track.filePath.c_str()) == 0) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                saved.tracks.push_back(track.filePath);
+                changed = true;
+            }
+        }
+        const std::size_t before = saved.tracks.size();
+        saved.tracks.erase(std::remove_if(saved.tracks.begin(), saved.tracks.end(),
+            [&](const std::wstring& path) {
+                std::wstring folder;
+                if (!folderMatches(path, &folder)) {
+                    return false;
+                }
+                if (GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                    return false;
+                }
+                return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+            }), saved.tracks.end());
+        if (saved.tracks.size() != before) {
+            changed = true;
+        }
+        if (changed) {
+            settingsStore_.Save(settings_);
+        }
+    }
+}
+
+void MainWindow::SyncLyricsWindows() {
+    if (desktopLyrics_ != nullptr) {
+        desktopLyrics_->SetLyrics(currentLyric_);
+    }
+    SyncFullscreenLyrics();
+}
+
+// 全屏歌词与歌词面板一致：传入完整歌词，由全屏窗口按高度绘制多行。
+void MainWindow::SyncFullscreenLyrics() {
+    if (fullscreenLyrics_ == nullptr) {
+        return;
+    }
+    if (lyrics_.empty()) {
+        fullscreenLyrics_->SetLines(std::vector<std::wstring>{ currentLyric_ }, 0);
+        return;
+    }
+    std::vector<std::wstring> lines;
+    lines.reserve(lyrics_.size());
+    for (const LrcLine& line : lyrics_) {
+        lines.push_back(line.text);
+    }
+    fullscreenLyrics_->SetLines(lines, std::max(0, lastLyricIndex_));
+}
+
+void MainWindow::ApplyLyricAppearance() {
+    if (desktopLyrics_ != nullptr) {
+        const DesktopLyricsSettings& s = settings_.desktopLyrics;
+        desktopLyrics_->SetFontSize(s.fontSize);
+        desktopLyrics_->SetColor(s.color);
+        desktopLyrics_->SetGradientColors(s.color2, s.color3);
+    }
+    if (fullscreenLyrics_ != nullptr) {
+        fullscreenLyrics_->SetFontSize(settings_.fullscreenLyricsFontSize);
+        fullscreenLyrics_->SetColors(settings_.fullscreenLyricsColor, RGB(115, 157, 181), ChromeColor);
+        fullscreenLyrics_->SetGradientColors(settings_.fullscreenLyricsColor2, settings_.fullscreenLyricsColor3);
+    }
+}
+
+void MainWindow::ApplyDesktopLyrics() {
+    // 桌面歌词与全屏歌词互斥：显示桌面歌词时关闭全屏歌词。
+    if (settings_.desktopLyrics.visible && settings_.lyricsFullscreen) {
+        settings_.lyricsFullscreen = false;
+        ApplyFullscreen();
+    }
+    if (desktopLyrics_ == nullptr) {
+        return;
+    }
+    const DesktopLyricsSettings& s = settings_.desktopLyrics;
+    desktopLyrics_->SetLocked(s.locked);
+    desktopLyrics_->SetAutoFit(settings_.lyricsAutoFit);
+    ApplyLyricAppearance();
+    if (s.visible) {
+        desktopLyrics_->Show();
+    } else {
+        desktopLyrics_->Hide();
+    }
+    desktopLyrics_->SetLyrics(currentLyric_);
+    if (lyricsWindow_ != nullptr) {
+        InvalidateRect(lyricsWindow_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::ApplyLyricsFonts() {
+    // 面板歌词字号走 lyricFont_，桌面 / 全屏歌词各自独立。
+    RecreateFonts();
+    ApplyLyricAppearance();
+    if (fullscreenLyrics_ != nullptr) {
+        SyncFullscreenLyrics();
+    }
+    if (lyricsWindow_ != nullptr) {
+        InvalidateRect(lyricsWindow_, nullptr, FALSE);
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::ApplyLyricsColors() {
+    ApplyLyricAppearance();
+    if (lyricsWindow_ != nullptr) {
+        InvalidateRect(lyricsWindow_, nullptr, FALSE);
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::ApplyFullscreen() {
+    // 全屏歌词与桌面歌词互斥：显示全屏歌词时关闭桌面歌词。
+    if (settings_.lyricsFullscreen && settings_.desktopLyrics.visible) {
+        settings_.desktopLyrics.visible = false;
+        ApplyDesktopLyrics();
+    }
+    if (fullscreenLyrics_ == nullptr) {
+        return;
+    }
+    // 全屏歌词字号独立设置，配色与播放器窗口一致。
+    ApplyLyricAppearance();
+    if (settings_.lyricsFullscreen) {
+        fullscreenLyrics_->Show(hwnd_);
+    } else {
+        fullscreenLyrics_->Hide();
+    }
+    SyncFullscreenLyrics();
+    if (lyricsWindow_ != nullptr) {
+        InvalidateRect(lyricsWindow_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::ApplyLyricsAutoFit() {
+    if (desktopLyrics_ != nullptr) {
+        desktopLyrics_->SetAutoFit(settings_.lyricsAutoFit);
+    }
+    AutoFitLyricsPanel();
+}
+
+void MainWindow::ToggleDesktopLyrics() {
+    settings_.desktopLyrics.visible = !settings_.desktopLyrics.visible;
+    ApplyDesktopLyrics();
+    SaveSettingsNow();
+    if (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) {
+        CheckDlgButton(settingsDialog_, IDC_LRC_DESKTOP,
+            settings_.desktopLyrics.visible ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(settingsDialog_, IDC_LRC_FULLSCREEN,
+            settings_.lyricsFullscreen ? BST_CHECKED : BST_UNCHECKED);
+    }
+    if (lyricsWindow_ != nullptr) {
+        InvalidateRect(lyricsWindow_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::ToggleFullscreenLyrics() {
+    settings_.lyricsFullscreen = !settings_.lyricsFullscreen;
+    ApplyFullscreen();
+    SaveSettingsNow();
+    if (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) {
+        CheckDlgButton(settingsDialog_, IDC_LRC_FULLSCREEN,
+            settings_.lyricsFullscreen ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(settingsDialog_, IDC_LRC_DESKTOP,
+            settings_.desktopLyrics.visible ? BST_CHECKED : BST_UNCHECKED);
+    }
+    if (lyricsWindow_ != nullptr) {
+        InvalidateRect(lyricsWindow_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::OpenConvertDialog() {
+    ShowConvertDialog();
+}
+
+void MainWindow::OpenFileAssociation() {
+    AssociateMediaFiles();
+}
+
+void MainWindow::AutoFitLyricsPanel() {
+    // 仅在迷你模式或歌词窗口不可见时跳过；加载歌词时若宽度不足，
+    // 自动扩展到最长一句所需的宽度（不会自动缩小，避免打断用户调整）。
+    if (miniMode_ || lyricsWindow_ == nullptr ||
+        !IsWindowVisible(lyricsWindow_) || lyrics_.empty()) {
+        return;
+    }
+
+    int widest = 0;
+    HDC dc = GetDC(hwnd_);
+    if (dc != nullptr) {
+        const HGDIOBJ oldFont = SelectObject(dc, lyricFont_);
+        for (const LrcLine& line : lyrics_) {
+            if (line.text.empty()) {
+                continue;
+            }
+            SIZE size{};
+            if (GetTextExtentPoint32W(dc, line.text.c_str(),
+                    static_cast<int>(line.text.size()), &size)) {
+                widest = std::max(widest, static_cast<int>(size.cx));
+            }
+        }
+        SelectObject(dc, oldFont);
+        ReleaseDC(hwnd_, dc);
+    }
+    if (widest <= 0) {
+        return;
+    }
+
+    RECT rect{};
+    if (!GetWindowRect(lyricsWindow_, &rect)) {
+        return;
+    }
+    const int currentHeight = Height(rect);
+    const int padding = ui::Scale(18, dpi_) * 2 + ui::Scale(8, dpi_);
+    int desiredWidth = widest + padding;
+
+    RECT workArea{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+    HMONITOR monitor = MonitorFromWindow(lyricsWindow_, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{ sizeof(info) };
+    if (monitor != nullptr && GetMonitorInfoW(monitor, &info)) {
+        workArea = info.rcWork;
+    }
+    const int workWidth = Width(workArea);
+    const int minWidth = ui::Scale(270, dpi_);
+    const int maxWidth = std::max(minWidth, workWidth * 8 / 10);
+    desiredWidth = std::clamp(desiredWidth, minWidth, maxWidth);
+
+    const int currentWidth = Width(rect);
+    if (desiredWidth <= currentWidth) {
+        return;
+    }
+
+    int x = rect.left;
+    const std::size_t index = static_cast<std::size_t>(PanelKind::Lyrics);
+    if (panelAttached_[index]) {
+        // 附着在主窗口时保持左边界与附件关系，只向右扩展，受工作区限制。
+        const int available = workArea.right - x - ui::Scale(8, dpi_);
+        desiredWidth = std::max(minWidth, std::min(desiredWidth, available));
+    } else if (x + desiredWidth > workArea.right) {
+        x = std::max(workArea.left, workArea.right - desiredWidth);
+    }
+
+    if (desiredWidth > currentWidth || x != rect.left) {
+        SetWindowPos(lyricsWindow_, nullptr, x, rect.top, desiredWidth, currentHeight,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(lyricsWindow_, nullptr, FALSE);
+    }
 }
 
 void MainWindow::RememberMiniLyricsLayout() {
@@ -3648,6 +5829,10 @@ void MainWindow::SaveSettings() {
             settings_.equalizerGains[static_cast<std::size_t>(band)] = audio_->GetEqualizerGain(band);
         }
     }
+    if (desktopLyrics_ != nullptr) {
+        desktopLyrics_->SaveSettings(settings_.desktopLyrics);
+    }
+    settings_.lyricsFullscreen = fullscreenLyrics_ != nullptr && fullscreenLyrics_->IsVisible();
     settingsStore_.Save(settings_);
 }
 
@@ -3803,7 +5988,9 @@ void MainWindow::OpenFiles(const std::vector<std::wstring>& paths) {
 }
 
 void MainWindow::AssociateMediaFiles() {
-    const int answer = MessageBoxW(hwnd_,
+    // 若从设置窗口触发，以设置窗口为所有者，保持模态关系正确。
+    HWND owner = (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) ? settingsDialog_ : hwnd_;
+    const int answer = MessageBoxW(owner,
         L"将把常见音视频文件关联到开锁哥，使用新 logo 作为文件图标，并将开锁哥设为打开程序。是否继续？",
         AppTitle, MB_YESNO | MB_ICONQUESTION);
     if (answer != IDYES) {
@@ -3811,7 +5998,7 @@ void MainWindow::AssociateMediaFiles() {
     }
 
     wchar_t modulePath[MAX_PATH]{};
-    const DWORD pathLength = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+    const DWORD pathLength = GetModuleFileNameW(AppInstance(), modulePath, MAX_PATH);
     if (pathLength == 0 || pathLength >= MAX_PATH) {
         ShowError(L"无法获取播放器路径，未修改文件关联。");
         return;
@@ -3855,7 +6042,7 @@ void MainWindow::AssociateMediaFiles() {
     });
 
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
-    MessageBoxW(hwnd_, success ?
+    MessageBoxW(owner, success ?
         L"音视频关联已写入并刷新图标。若 Windows 已保留其他默认应用，请在系统“默认应用”设置中选择开锁哥。" :
         L"部分文件关联未能写入，请检查当前用户权限后重试。",
         AppTitle, MB_OK | (success ? MB_ICONINFORMATION : MB_ICONWARNING));
@@ -4048,15 +6235,16 @@ void MainWindow::ShowPlaylistMenu(POINT screenPoint) {
     }
     AppendMenuW(menu, MF_STRING, IDM_PLAY_SELECTED, L"播放选中");
     AppendMenuW(menu, MF_STRING, IDM_REMOVE_SELECTED, L"移除选中");
+    AppendMenuW(menu, MF_STRING, IDM_REMOVE_MISSING, L"移除无效条目（文件不存在）");
     AppendMenuW(menu, MF_STRING, IDM_CLEAR_LIST, L"清空列表");
+    AppendMenuW(menu, MF_STRING, IDM_CONVERT_FORMAT, L"转换格式...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_SORT_NAME, L"按文件名排序");
     AppendMenuW(menu, MF_STRING, IDM_SORT_PATH, L"按完整路径排序");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_NEW_PLAYLIST, L"新建播放列表");
     const bool selected = !SelectedIds().empty();
     EnableMenuItem(menu, IDM_PLAY_SELECTED, MF_BYCOMMAND | (selected ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_REMOVE_SELECTED, MF_BYCOMMAND | (selected ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_CONVERT_FORMAT, MF_BYCOMMAND | (selected ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_CLEAR_LIST, MF_BYCOMMAND | (playlist_.Tracks().empty() ? MF_GRAYED : MF_ENABLED));
     const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
         screenPoint.x, screenPoint.y, 0, hwnd_, nullptr);
@@ -4069,6 +6257,9 @@ void MainWindow::ShowPlaylistMenu(POINT screenPoint) {
 void MainWindow::UpdatePlaylistTooltip(int item) {
     if (tooltip_ == nullptr || playlistBox_ == nullptr) {
         return;
+    }
+    if (!settings_.trackInfoPopup) {
+        item = -1;
     }
     TOOLINFOW tool{ sizeof(tool) };
     tool.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
@@ -4118,6 +6309,245 @@ void MainWindow::UpdatePlaylistTooltip(int item) {
     SendMessageW(tooltip_, TTM_TRACKPOSITION, 0, MAKELPARAM(x, y));
 }
 
+void MainWindow::UpdatePlaylistAddTooltipRect() {
+    if (tooltip_ == nullptr || playlistWindow_ == nullptr) {
+        return;
+    }
+    TOOLINFOW tool{ sizeof(tool) };
+    tool.uFlags = TTF_SUBCLASS;
+    tool.hwnd = playlistWindow_;
+    tool.uId = IDC_PLAYLIST_ADD_TOOL;
+    tool.rect = RECT{ 0, 0, ui::Scale(22, dpi_), ui::Scale(20, dpi_) };
+    tool.lpszText = LPSTR_TEXTCALLBACKW;
+    SendMessageW(tooltip_, TTM_SETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&tool));
+    TOOLINFOW searchTool{ sizeof(searchTool) };
+    searchTool.uFlags = TTF_SUBCLASS;
+    searchTool.hwnd = playlistWindow_;
+    searchTool.uId = IDC_PLAYLIST_SEARCH_TOOL;
+    searchTool.rect = RECT{ ui::Scale(22, dpi_), 0, ui::Scale(44, dpi_), ui::Scale(20, dpi_) };
+    searchTool.lpszText = LPSTR_TEXTCALLBACKW;
+    SendMessageW(tooltip_, TTM_SETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&searchTool));
+    TOOLINFOW infoTool{ sizeof(infoTool) };
+    infoTool.uFlags = TTF_SUBCLASS;
+    infoTool.hwnd = playlistWindow_;
+    infoTool.uId = IDC_PLAYLIST_INFO_TOOL;
+    infoTool.rect = RECT{ ui::Scale(44, dpi_), 0, ui::Scale(70, dpi_), ui::Scale(20, dpi_) };
+    infoTool.lpszText = LPSTR_TEXTCALLBACKW;
+    SendMessageW(tooltip_, TTM_SETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&infoTool));
+}
+
+void MainWindow::OnPlaylistSearchChanged() {
+    if (searchCombo_ == nullptr) {
+        return;
+    }
+    wchar_t buffer[256]{};
+    GetWindowTextW(searchCombo_, buffer, _countof(buffer));
+    playlistSearch_ = buffer;
+    // 真正过滤列表：只保留标题或路径包含关键字的曲目。
+    RefreshPlaylist(false);
+    if (playlistSearch_.empty() || playlistBox_ == nullptr) {
+        return;
+    }
+    const int count = static_cast<int>(SendMessageW(playlistBox_, LB_GETCOUNT, 0, 0));
+    if (count <= 0) {
+        return;
+    }
+    SendMessageW(playlistBox_, LB_SETSEL, FALSE, static_cast<LPARAM>(-1));
+    SendMessageW(playlistBox_, LB_SETSEL, TRUE, 0);
+    SendMessageW(playlistBox_, LB_SETCARETINDEX, 0, FALSE);
+    SetPlaylistTopIndex(0);
+}
+
+INT_PTR CALLBACK MainWindow::SearchDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    switch (message) {
+    case WM_INITDIALOG: {
+        self = reinterpret_cast<MainWindow*>(lParam);
+        SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+        self->searchDialog_ = dialog;
+        ApplyPlayerDialogIcon(dialog);
+        self->searchCombo_ = GetDlgItem(dialog, IDC_SEARCH_TEXT);
+        if (self->searchCombo_ != nullptr) {
+            for (const std::wstring& term : self->searchHistory_) {
+                SendMessageW(self->searchCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(term.c_str()));
+            }
+            COMBOBOXINFO info{ sizeof(info) };
+            if (GetComboBoxInfo(self->searchCombo_, &info) && info.hwndItem != nullptr) {
+                SendMessageW(info.hwndItem, EM_SETCUEBANNER, TRUE,
+                    reinterpret_cast<LPARAM>(L"输入歌曲名或路径…"));
+            }
+            SetFocus(self->searchCombo_);
+        }
+        return FALSE;
+    }
+    case WM_COMMAND: {
+        const int id = LOWORD(wParam);
+        const int notification = HIWORD(wParam);
+        if (id == IDC_SEARCH_TEXT && notification == CBN_EDITCHANGE && self != nullptr) {
+            self->OnPlaylistSearchChanged();
+            return TRUE;
+        }
+        if (id == IDC_SEARCH_ALL && notification == BN_CLICKED && self != nullptr) {
+            if (self->playlistBox_ != nullptr) {
+                SendMessageW(self->playlistBox_, LB_SETSEL, TRUE, static_cast<LPARAM>(-1));
+                EnableWindow(self->removeButton_, !self->SelectedIds().empty());
+            }
+            return TRUE;
+        }
+        if (id == IDCANCEL) {
+            if (self != nullptr) {
+                self->ClosePlaylistSearchPopup();
+            }
+            return TRUE;
+        }
+        break;
+    }
+    case WM_CLOSE:
+        if (self != nullptr) {
+            self->ClosePlaylistSearchPopup();
+        }
+        return TRUE;
+    case WM_NCDESTROY:
+        if (self != nullptr) {
+            self->searchDialog_ = nullptr;
+            self->searchCombo_ = nullptr;
+            self->playlistSearchActive_ = false;
+        }
+        break;
+    default:
+        break;
+    }
+    return FALSE;
+}
+
+void MainWindow::OpenPlaylistSearchPopup() {
+    if (searchDialog_ != nullptr && IsWindow(searchDialog_)) {
+        ShowWindow(searchDialog_, SW_SHOW);
+        if (searchCombo_ != nullptr) {
+            SetFocus(searchCombo_);
+        }
+        return;
+    }
+    playlistSearchActive_ = true;
+    searchDialog_ = CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_SEARCH_DIALOG), hwnd_,
+        SearchDialogProc, reinterpret_cast<LPARAM>(this));
+    if (searchDialog_ == nullptr) {
+        playlistSearchActive_ = false;
+        return;
+    }
+
+    // 固定出现在播放列表窗口内部（标题栏下方的列表区域），每次打开位置一致。
+    RECT anchor{};
+    if (playlistWindow_ != nullptr && IsWindowVisible(playlistWindow_)) {
+        GetWindowRect(playlistWindow_, &anchor);
+    } else {
+        GetWindowRect(hwnd_, &anchor);
+    }
+    RECT dialogRect{};
+    GetWindowRect(searchDialog_, &dialogRect);
+    const int width = Width(dialogRect);
+    const int height = Height(dialogRect);
+    HMONITOR monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO monitorInfo{ sizeof(monitorInfo) };
+    RECT workArea = anchor;
+    if (GetMonitorInfoW(monitor, &monitorInfo)) {
+        workArea = monitorInfo.rcWork;
+    }
+    const int workLeft = static_cast<int>(workArea.left);
+    const int workTop = static_cast<int>(workArea.top);
+    const int workRight = static_cast<int>(workArea.right);
+    const int workBottom = static_cast<int>(workArea.bottom);
+    const int margin = ui::Scale(6, dpi_);
+    int x = static_cast<int>(anchor.left) + ui::Scale(8, dpi_);
+    int y = static_cast<int>(anchor.top) + ui::Scale(22, dpi_);
+    if (x + width > static_cast<int>(anchor.right) - margin) {
+        x = static_cast<int>(anchor.right) - margin - width;
+    }
+    if (y + height > static_cast<int>(anchor.bottom) - margin) {
+        y = static_cast<int>(anchor.bottom) - margin - height;
+    }
+    x = std::max(x, static_cast<int>(anchor.left) + margin);
+    y = std::max(y, static_cast<int>(anchor.top) + margin);
+    x = std::clamp(x, workLeft, std::max(workLeft, workRight - width));
+    y = std::clamp(y, workTop, std::max(workTop, workBottom - height));
+    SetWindowPos(searchDialog_, HWND_TOP, x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+    if (searchCombo_ != nullptr) {
+        SetFocus(searchCombo_);
+        SendMessageW(searchCombo_, EM_SETSEL, 0, static_cast<LPARAM>(-1));
+    }
+}
+
+void MainWindow::ClosePlaylistSearchPopup() {
+    if (!playlistSearchActive_ && searchDialog_ == nullptr) {
+        return;
+    }
+    if (searchCombo_ != nullptr) {
+        wchar_t buffer[256]{};
+        GetWindowTextW(searchCombo_, buffer, _countof(buffer));
+        const std::wstring term = buffer;
+        if (!term.empty()) {
+            searchHistory_.erase(std::remove(searchHistory_.begin(), searchHistory_.end(), term),
+                searchHistory_.end());
+            searchHistory_.insert(searchHistory_.begin(), term);
+            if (searchHistory_.size() > 8) {
+                searchHistory_.resize(8);
+            }
+        }
+    }
+    HWND dialog = searchDialog_;
+    playlistSearchActive_ = false;
+    searchDialog_ = nullptr;
+    searchCombo_ = nullptr;
+    playlistSearch_.clear();
+    if (dialog != nullptr && IsWindow(dialog)) {
+        DestroyWindow(dialog);
+    }
+    if (playlistBox_ != nullptr) {
+        RefreshPlaylist(false);
+    }
+    if (playlistWindow_ != nullptr) {
+        InvalidateRect(playlistWindow_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::TogglePlaylistSearch() {
+    if (playlistSearchActive_) {
+        ClosePlaylistSearchPopup();
+    } else {
+        OpenPlaylistSearchPopup();
+    }
+}
+
+void MainWindow::RemoveMissingEntries() {
+    std::vector<std::uint64_t> missing;
+    for (const AudioTrack& track : playlist_.Tracks()) {
+        if (GetFileAttributesW(track.filePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            missing.push_back(track.id);
+        }
+    }
+    if (missing.empty()) {
+        statusText_ = L"没有发现无效条目";
+        InvalidateRect(hwnd_, &bottomRect_, FALSE);
+        return;
+    }
+    const bool removedCurrent = std::find(missing.begin(), missing.end(), playlist_.CurrentId()) != missing.end();
+    if (removedCurrent) {
+        if (audio_) {
+            audio_->Stop();
+        }
+        ResetPlaybackDisplay();
+        statusText_ = L"播放已停止";
+    }
+    playlist_.RemoveIds(missing);
+    if (removedCurrent) {
+        playlist_.SelectFirst();
+        LoadLyrics(playlist_.CurrentTrack());
+    }
+    RefreshPlaylist(true);
+    statusText_ = L"已移除 " + std::to_wstring(missing.size()) + L" 个无效条目";
+    InvalidateRect(hwnd_, &bottomRect_, FALSE);
+}
+
 void MainWindow::ExecutePlaylistCommand(int command) {
     switch (command) {
     case IDM_PLAY_SELECTED: {
@@ -4130,12 +6560,47 @@ void MainWindow::ExecutePlaylistCommand(int command) {
         break;
     }
     case IDM_REMOVE_SELECTED: RemoveSelected(); break;
+    case IDM_REMOVE_MISSING: RemoveMissingEntries(); break;
     case IDM_CLEAR_LIST: ClearPlaylist(); break;
     case IDM_SORT_NAME: SortByName(); break;
     case IDM_SORT_PATH: SortByPath(); break;
     case IDM_NEW_PLAYLIST: CreatePlaylist(); break;
+    case IDM_CONVERT_FORMAT: ShowConvertDialog(); break;
     default: break;
     }
+}
+
+void MainWindow::ShowConvertDialog() {
+    HWND owner = (settingsDialog_ != nullptr && IsWindow(settingsDialog_)) ? settingsDialog_ : hwnd_;
+    std::vector<std::wstring> files;
+    const auto selected = SelectedIds();
+    if (!selected.empty()) {
+        for (const std::uint64_t id : selected) {
+            if (const AudioTrack* track = playlist_.FindById(id)) {
+                files.push_back(track->filePath);
+            }
+        }
+    } else if (const AudioTrack* current = playlist_.CurrentTrack()) {
+        files.push_back(current->filePath);
+    }
+    if (files.empty()) {
+        MessageBoxW(owner, L"请先在播放列表中选择要转换格式的音乐。",
+            L"格式转换", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    auto* ctx = new ConvertDialogContext();
+    ctx->inputFiles = std::move(files);
+    namespace fs = std::filesystem;
+    ctx->outputFolder = fs::path(ctx->inputFiles.front()).parent_path().wstring();
+
+    DialogBoxParamW(instance_, MAKEINTRESOURCEW(IDD_CONVERT_DIALOG), owner,
+        ConvertDialogProc, reinterpret_cast<LPARAM>(ctx));
+
+    if (ctx->worker.joinable()) {
+        ctx->worker.join();
+    }
+    delete ctx;
 }
 
 void MainWindow::UpdateSeekPreview() {

@@ -2,7 +2,7 @@
 #include "winres.h"
 #pragma code_page(65001)
 
-IDI_APP_ICON ICON "..\\favicon.ico"
+IDI_APP_ICON ICON "..\\logo.ico"
 1 RT_MANIFEST "app.manifest"
 
 IDD_RENAME_PLAYLIST DIALOGEX 0, 0, 220, 80
@@ -31,13 +31,103 @@ BEGIN
     LTEXT           "QQ：471623454", -1, 14, 145, 220, 12
     CONTROL         "邮箱：zsfks@qq.com", IDC_ABOUT_EMAIL, "Static",
                     SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 14, 163, 222, 14
-    CONTROL         "官网：https://www.zsfks.top/", IDC_ABOUT_WEBSITE, "Static",
+    CONTROL         "官网：https://www.zsfks.top/player.php", IDC_ABOUT_WEBSITE, "Static",
                     SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 14, 181, 222, 14
     LTEXT           "快捷键说明：", -1, 14, 207, 220, 12
-    LTEXT           "空格：播放/暂停    Ctrl+S：停止播放    Ctrl+O：添加音乐", -1, 14, 225, 222, 12
-    LTEXT           "Ctrl+←/→：上一首/下一首    Ctrl+↑/↓：音量调节", -1, 14, 241, 222, 12
-    LTEXT           "Ctrl+M：静音/取消静音", -1, 14, 257, 222, 12
+    LTEXT           "F1 播放/暂停    F2 上一首    F3 下一首    F4 音量-", -1, 14, 225, 222, 12
+    LTEXT           "F5 音量+    F6 静音    F7 均衡器    F8 添加文件", -1, 14, 241, 222, 12
+    LTEXT           "F9 添加文件夹    F10 桌面歌词    F11 全屏歌词    F12 设置", -1, 14, 257, 222, 12
     DEFPUSHBUTTON   "关闭", IDOK, 186, 282, 50, 18
+END
+
+IDD_CONVERT_DIALOG DIALOGEX 0, 0, 340, 246
+STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "格式转换"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT           "待转换文件列表：", -1, 12, 10, 200, 10
+    CONTROL         "", IDC_CONVERT_FILE_LIST, "ListBox", LBS_NOINTEGRALHEIGHT | LBS_DISABLENOSCROLL | WS_VSCROLL | WS_TABSTOP, 12, 24, 316, 70
+    LTEXT           "输出格式：", -1, 12, 102, 50, 10
+    COMBOBOX        IDC_CONVERT_FORMAT_COMBO, 70, 100, 120, 110, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "输出文件夹：", -1, 12, 124, 60, 10
+    EDITTEXT        IDC_CONVERT_FOLDER_EDIT, 12, 138, 240, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON      "浏览...", IDC_CONVERT_BROWSE_BTN, 260, 137, 68, 16
+    CONTROL         "转换完成后打开输出文件夹", IDC_CONVERT_OPEN_FOLDER_CHK, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 162, 220, 12
+    CONTROL         "", IDC_CONVERT_PROGRESS, "msctls_progress32", PBS_SMOOTH | WS_CHILD | WS_VISIBLE, 12, 184, 316, 14
+    LTEXT           "就绪", IDC_CONVERT_STATUS_TEXT, 12, 204, 316, 10
+    DEFPUSHBUTTON   "开始转换", IDOK, 170, 222, 74, 18
+    PUSHBUTTON      "取消", IDCANCEL, 252, 222, 74, 18
+END
+
+IDD_SEARCH_DIALOG DIALOGEX 0, 0, 140, 29
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "快速定位文件"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    COMBOBOX        IDC_SEARCH_TEXT, 6, 2, 88, 80, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "标记全部", IDC_SEARCH_ALL, 96, 1, 38, 13
+    LTEXT           "提示：输入关键字即可快速定位", IDC_SEARCH_HINT, 6, 15, 128, 10
+END
+
+IDD_SETTINGS_DIALOG DIALOGEX 0, 0, 330, 256
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "开锁哥17787860873 - 选项"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    CONTROL         "", IDC_SETTINGS_NAV, "ListBox", LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP, 7, 7, 68, 214
+    CONTROL         "", IDC_SETTINGS_CONTENT, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 75, 7, 248, 214
+    CONTROL         "", IDC_SETTINGS_DIVIDER, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 75, 7, 3, 214
+    CONTROL         "", IDC_SETTINGS_HEADER, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 79, 10, 241, 16
+
+    LTEXT           "媒体库目录：", IDC_ML_LABEL, 86, 32, 212, 10
+    CONTROL         "", IDC_ML_FOLDER_LIST, "ListBox", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP, 86, 44, 230, 76
+    CONTROL         "添加目录...", IDC_ML_ADD, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 124, 60, 16
+    CONTROL         "移除目录", IDC_ML_REMOVE, "Button", BS_OWNERDRAW | WS_TABSTOP, 150, 124, 56, 16
+    LTEXT           "", IDC_ML_COUNT, 210, 124, 106, 16
+    CONTROL         "启用媒体库自动更新", IDC_ML_AUTO_UPDATE, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 144, 230, 14
+    CONTROL         "将媒体库加入播放列表", IDC_ML_ADD_TO_PLAYLIST, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 162, 182, 18
+    LTEXT           "勾选后，所选目录（含子目录）内的音频文件发生变化时，媒体库会自动刷新，且不会影响正在播放的内容。", IDC_ML_HINT, 86, 184, 230, 36
+
+    CONTROL         "显示桌面歌词", IDC_LRC_DESKTOP, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 30, 222, 14
+    CONTROL         "锁定桌面歌词（点击穿透）", IDC_LRC_LOCK, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 46, 230, 14
+    LTEXT           "面板歌词：", IDC_LRC_FONT_LABEL, 86, 66, 46, 10
+    CONTROL         "", IDC_LRC_PANEL_FONTSIZE, "msctls_trackbar32", TBS_AUTOTICKS | WS_TABSTOP, 134, 64, 90, 18
+    LTEXT           "16 号", IDC_LRC_PANEL_FONTSIZE_VAL, 228, 66, 68, 10
+    LTEXT           "桌面歌词：", IDC_LRC_DESKTOP_FONT_LABEL, 86, 86, 46, 10
+    CONTROL         "", IDC_LRC_FONTSIZE, "msctls_trackbar32", TBS_AUTOTICKS | WS_TABSTOP, 134, 84, 90, 18
+    LTEXT           "28 号", IDC_LRC_FONTSIZE_VAL, 228, 86, 68, 10
+    LTEXT           "全屏歌词：", IDC_LRC_FULL_FONT_LABEL, 86, 106, 46, 10
+    CONTROL         "", IDC_LRC_FULL_FONTSIZE, "msctls_trackbar32", TBS_AUTOTICKS | WS_TABSTOP, 134, 104, 90, 18
+    LTEXT           "28 号", IDC_LRC_FULL_FONTSIZE_VAL, 228, 106, 68, 10
+    CONTROL         "面板颜色", IDC_LRC_COLOR, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 128, 72, 16
+    CONTROL         "桌面颜色", IDC_LRC_DESKTOP_COLOR, "Button", BS_OWNERDRAW | WS_TABSTOP, 162, 128, 72, 16
+    CONTROL         "全屏颜色", IDC_LRC_FULL_COLOR, "Button", BS_OWNERDRAW | WS_TABSTOP, 238, 128, 72, 16
+    CONTROL         "歌词窗口宽度按最长歌词自适应（高度不变）", IDC_LRC_AUTOFIT, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 150, 230, 14
+    CONTROL         "全屏歌词", IDC_LRC_FULLSCREEN, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 168, 182, 14
+    LTEXT           "三种歌词的字号、颜色独立调节。颜色按钮可选起点 / 中间 / 终点三色，文字从左到右渐变；三色相同即为单色。", IDC_LRC_HINT, 86, 188, 230, 30
+
+    CONTROL         "", IDC_SHORTCUT_INFO, "Edit", ES_MULTILINE | ES_READONLY | WS_CHILD | WS_VISIBLE | WS_TABSTOP, 86, 32, 230, 188
+    CONTROL         "", IDC_ABOUT_ICON, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 86, 36, 48, 48
+    LTEXT           "", IDC_ABOUT_TITLE, 140, 30, 176, 24
+    LTEXT           "", IDC_ABOUT_META1, 140, 58, 26, 12
+    CONTROL         "", IDC_ABOUT_AUTHOR, "Static", SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 166, 58, 26, 12
+    LTEXT           "", IDC_ABOUT_META2, 196, 58, 120, 12
+    LTEXT           "", IDC_ABOUT_META3, 140, 74, 56, 12
+    LTEXT           "", IDC_ABOUT_META4, 196, 74, 120, 12
+    CONTROL         "", IDC_ABOUT_SEPARATOR, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 86, 88, 230, 1
+    LTEXT           "简介", IDC_ABOUT_BRIEF, 86, 92, 230, 12
+    CONTROL         "", IDC_ABOUT_INFO, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 86, 104, 230, 116
+    CONTROL         "", IDC_FEATURES_INFO, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 86, 32, 230, 126
+
+    CONTROL         "格式转换...", IDC_TOOL_CONVERT, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 32, 152, 18
+    CONTROL         "关联音视频图标和打开方式...", IDC_TOOL_ASSOCIATE, "Button", BS_OWNERDRAW | WS_TABSTOP, 86, 56, 230, 18
+    LTEXT           "将选中的音频文件转换为其他格式；关联后可双击音频/视频文件用本播放器打开。", IDC_TOOL_HINT, 86, 86, 230, 60
+
+    CONTROL         "", IDC_SETTINGS_FOOTER_DIVIDER, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 7, 222, 316, 1
+    LTEXT           "相关链接：", -1, 7, 232, 46, 10
+    CONTROL         "开锁哥官网", IDC_SETTINGS_WEBSITE_LINK, "Static", SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 54, 232, 44, 10
+    CONTROL         "开锁哥邮箱", IDC_SETTINGS_EMAIL_LINK, "Static", SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 120, 232, 44, 10
+    CONTROL         "关闭", IDOK, "Button", BS_OWNERDRAW | BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 228, 50, 18
 END
 
 VS_VERSION_INFO VERSIONINFO
@@ -53,8 +143,8 @@ BEGIN
     BEGIN
         BLOCK "080404b0"
         BEGIN
-            VALUE "CompanyName", "开锁哥17787860873"
-            VALUE "FileDescription", "开锁哥17787860873"
+            VALUE "CompanyName", "周师开锁服务部"
+            VALUE "FileDescription", "开锁哥17787860873 音乐播放器"
             VALUE "FileVersion", "1.0.1.0"
             VALUE "InternalName", "开锁哥17787860873"
             VALUE "OriginalFilename", "开锁哥17787860873.exe"

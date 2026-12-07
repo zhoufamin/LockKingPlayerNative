@@ -2,6 +2,8 @@
 
 #include <filesystem>
 
+#include "CoreApi.h"
+
 namespace lockking {
 
 SkinManager::~SkinManager() {
@@ -20,7 +22,7 @@ void SkinManager::Unload() {
 bool SkinManager::Load() {
     Unload();
     wchar_t modulePath[MAX_PATH]{};
-    if (GetModuleFileNameW(nullptr, modulePath, MAX_PATH) == 0) {
+    if (GetModuleFileNameW(AppInstance(), modulePath, MAX_PATH) == 0) {
         return false;
     }
     const std::filesystem::path directory = std::filesystem::path(modulePath).parent_path() /

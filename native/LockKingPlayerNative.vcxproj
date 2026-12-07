@@ -29,7 +29,7 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <OutDir>$(MSBuildProjectDirectory)\..\publish-native\</OutDir>
+    <OutDir>$(MSBuildProjectDirectory)\..\build-native\</OutDir>
     <IntDir>$(MSBuildProjectDirectory)\obj\$(Platform)\$(Configuration)\</IntDir>
     <TargetName>开锁哥17787860873</TargetName>
   </PropertyGroup>
@@ -65,33 +65,24 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="LrcReader.h" />
-    <ClInclude Include="MainWindow.h" />
-    <ClInclude Include="MediaEnginePlayer.h" />
-    <ClInclude Include="Playlist.h" />
+    <ClInclude Include="CoreApi.h" />
     <ClInclude Include="resource.h" />
-    <ClInclude Include="SettingsStore.h" />
-    <ClInclude Include="SliderControl.h" />
-    <ClInclude Include="SkinManager.h" />
-    <ClInclude Include="Ui.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="LrcReader.cpp" />
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="MainWindow.cpp" />
-    <ClCompile Include="MediaEnginePlayer.cpp" />
-    <ClCompile Include="Playlist.cpp" />
-    <ClCompile Include="SettingsStore.cpp" />
-    <ClCompile Include="SkinManager.cpp" />
-    <ClCompile Include="SliderControl.cpp" />
-    <ClCompile Include="Ui.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="app.rc" />
   </ItemGroup>
   <ItemGroup>
-    <Image Include="..\favicon.ico" />
+    <Image Include="..\logo.ico" />
     <Manifest Include="app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="LockKingPlayerCore.vcxproj">
+      <Project>{B7C1C0D2-3E4F-4A8B-9C5D-6E7F80112233}</Project>
+      <LinkLibraryDependencies>true</LinkLibraryDependencies>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

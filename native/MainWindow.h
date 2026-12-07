@@ -12,14 +12,20 @@
 #include <vector>
 
 #include "LrcReader.h"
+#include "LyricsWindows.h"
 #include "MediaEnginePlayer.h"
+#include "MediaLibrary.h"
 #include "Playlist.h"
+#include "SettingsDialog.h"
 #include "SettingsStore.h"
 #include "SkinManager.h"
 
 namespace lockking {
 
-class MainWindow {
+class MetadataWorker;
+class UpdateChecker;
+
+class MainWindow : public SettingsHost {
 public:
     MainWindow();
     ~MainWindow();
@@ -70,6 +76,12 @@ private:
     void ToggleMiniMode();
     void ShowLogoMenu();
     void UpdateSpectrum();
+    void DrawSpectrumVariant(HDC dc, const RECT& area, bool usingSkin);
+    void DrawSpectrumBars(HDC dc, const RECT& area);
+    void DrawClassicPillars(HDC dc, const RECT& area, bool usingSkin);
+    void DrawOscilloscope(HDC dc, const RECT& area);
+    void EnsureVisualBuffer(HDC dc, int width, int height);
+    void ReleaseVisualBuffer();
     void RecreateFonts();
     void DeleteFonts();
     void Layout();
@@ -89,6 +101,34 @@ private:
     void RememberMiniLyricsLayout();
     void SaveSettings();
 
+    void ShowSettingsDialog();
+    void TogglePlaylistSearch();
+    void OpenPlaylistSearchPopup();
+    void ClosePlaylistSearchPopup();
+    static INT_PTR CALLBACK SearchDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
+    void ToggleDesktopLyrics();
+    void ToggleFullscreenLyrics();
+    void AutoFitLyricsPanel();
+    void SyncLyricsWindows();
+    void SyncFullscreenLyrics();
+
+    AppSettings& MutableSettings() override;
+    const AppSettings& Settings() const override;
+    std::size_t MediaLibraryTrackCount() const override;
+    void ApplyMediaLibrary() override;
+    void AddMediaLibraryToPlaylist() override;
+    void ApplyDesktopLyrics() override;
+    void ApplyLyricsAutoFit() override;
+    void ApplyFullscreen() override;
+    void ApplyLyricsFonts() override;
+    void ApplyLyricsColors() override;
+    // 统一应用三种歌词的字号与颜色（含三色渐变），供各 Apply* 方法复用。
+    void ApplyLyricAppearance();
+    void SaveSettingsNow() override;
+    void SetSettingsDialog(HWND dialog) override;
+    void OpenConvertDialog() override;
+    void OpenFileAssociation() override;
+
     void PlayTrack(const AudioTrack& track, bool resetQueue = true);
     void TogglePlayback();
     void PlayNext();
@@ -99,6 +139,7 @@ private:
     void HandlePlaybackError(const std::wstring& error);
 
     void AddFilesDialog();
+    void SyncMediaLibraryToPlaylist();
     void AddFolderDialog();
     void AssociateMediaFiles();
     int AddAudioFiles(const std::vector<std::wstring>& paths);
@@ -108,8 +149,12 @@ private:
     void SortByPath();
     std::vector<std::uint64_t> SelectedIds() const;
     void ShowPlaylistMenu(POINT screenPoint);
+    void ShowConvertDialog();
     void UpdatePlaylistTooltip(int item);
+    void UpdatePlaylistAddTooltipRect();
     void ExecutePlaylistCommand(int command);
+    void OnPlaylistSearchChanged();
+    void RemoveMissingEntries();
 
     void UpdateSeekPreview();
     void CommitSeek();
@@ -132,9 +177,11 @@ private:
     HWND listButton_ = nullptr;
     HWND equalizerButton_ = nullptr;
     HWND playlistBox_ = nullptr;
+    HWND searchCombo_ = nullptr;
     HWND lyricsWindow_ = nullptr;
     HWND playlistWindow_ = nullptr;
     HWND equalizerWindow_ = nullptr;
+    HWND searchDialog_ = nullptr;
     HWND equalizerEnabledButton_ = nullptr;
     HWND equalizerResetButton_ = nullptr;
     HWND equalizerPresetCombo_ = nullptr;
@@ -155,6 +202,9 @@ private:
     HFONT titleFont_ = nullptr;
     HFONT timeFont_ = nullptr;
     HFONT lyricFont_ = nullptr;
+    // 非当前行歌词按与当前行的距离逐级缩小：邻近 80%，更远 65%。
+    HFONT lyricSideFont_ = nullptr;
+    HFONT lyricSideFarFont_ = nullptr;
     HFONT smallFont_ = nullptr;
     HFONT monoFont_ = nullptr;
 
@@ -169,13 +219,21 @@ private:
     SkinManager skin_;
     Playlist playlist_;
     Playlist playbackQueue_;
+    std::unique_ptr<MetadataWorker> metadataWorker_;
+    std::unique_ptr<UpdateChecker> updateChecker_;
     std::unordered_map<std::wstring, MediaMetadata> metadataCache_;
     std::vector<LrcLine> lyrics_;
     SettingsStore settingsStore_;
     AppSettings settings_;
     std::unique_ptr<MediaEnginePlayer> audio_;
+    MediaLibrary mediaLibrary_;
+    std::unique_ptr<DesktopLyricsWindow> desktopLyrics_;
+    std::unique_ptr<FullscreenLyricsWindow> fullscreenLyrics_;
+    HWND settingsDialog_ = nullptr;
 
     std::wstring statusText_ = L"未播放";
+    std::wstring playlistSearch_;
+    std::vector<std::wstring> searchHistory_;
     std::wstring previousLyric_;
     std::wstring currentLyric_ = L"添加本地音乐，开始聆听";
     std::wstring nextLyric_ = L"支持 MP3 / WAV / FLAC / WMA / M4A / AAC";
@@ -183,16 +241,35 @@ private:
     double positionSeconds_ = 0.0;
     double durationSeconds_ = 0.0;
     int lastLyricIndex_ = -2;
-    std::array<float, 24> spectrum_{};
+    std::array<float, MediaEnginePlayer::SpectrumBandCount> spectrum_{};
+    bool spectrumSliderActive_ = false;
     std::array<bool, 3> panelsBeforeMini_{};
     std::array<bool, 3> panelsBeforeTray_{};
     std::array<bool, 3> panelAttached_{};
     std::array<POINT, 3> panelOffsets_{};
     bool movingAttachedPanels_ = false;
+    bool panelMoving_ = false;
     bool playlistScrollDragging_ = false;
     int playlistScrollGrabOffset_ = 0;
     int playlistPaintedTop_ = -1;
     int currentPlaylistIndex_ = 0;
+    // 默认显示第一版的立柱频谱。
+    int visualMode_ = 0;
+
+    // 视觉效果状态：峰值保持、示波残影、星空动画时间与像素缓冲区。
+    static constexpr int ScopePointCount = 128;
+    static constexpr int ScopeTraceCount = 6;
+    std::array<float, MediaEnginePlayer::SpectrumBandCount> spectrumPeaks_{};
+    std::array<std::array<float, ScopePointCount>, ScopeTraceCount> scopeTraces_{};
+    int scopeTraceNext_ = 0;
+    int scopeTraceCount_ = 0;
+    float visualTime_ = 0.0f;
+    HDC visualDc_ = nullptr;
+    HBITMAP visualBitmap_ = nullptr;
+    HGDIOBJ visualOldBitmap_ = nullptr;
+    void* visualBits_ = nullptr;
+    int visualWidth_ = 0;
+    int visualHeight_ = 0;
     bool seeking_ = false;
     bool miniMode_ = false;
     bool hasNormalWindowRect_ = false;
@@ -201,10 +278,14 @@ private:
     bool minimizedToTray_ = false;
     bool trayIconVisible_ = false;
     bool playlistMouseTracking_ = false;
+    bool playlistSearchActive_ = false;
     bool trackTooltipActive_ = false;
     int hoveredPlaylistItem_ = -1;
     int tooltipPlaylistItem_ = -1;
     bool closing_ = false;
+    bool firstRun_ = false;
+    bool settingsSavedOnClose_ = false;
+    bool updatePromptShown_ = false;
 };
 
 } // namespace lockking

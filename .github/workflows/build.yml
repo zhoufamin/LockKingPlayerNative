@@ -20,7 +20,7 @@ jobs:
       - name: Verify public release scope
         shell: pwsh
         run: |
-          $allowedRootFiles = @('.gitignore', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', 'favicon.ico', 'logo.png')
+          $allowedRootFiles = @('.gitignore', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', 'logo.ico', 'logo.png')
           $allowedPrefixes = @('.github/workflows/', 'installer/', 'native/')
           $unapproved = @(git ls-files | Where-Object {
             $file = $_.Replace('\', '/')

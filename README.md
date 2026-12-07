@@ -1,6 +1,6 @@
 # 开锁哥17787860873
 
-一款免费、轻巧的经典本地音乐播放器，使用 C++17 和 Win32 原生实现，不依赖 .NET 运行时。
+一款免费、轻巧的经典本地音乐播放器，使用 C++17 和 Win32 原生实现。
 
 ## 功能
 
@@ -13,7 +13,7 @@
 
 官网下载：https://www.zsfks.top/player.php
 
-当前版本：1.0.1.0。发布文件为需要安装的 EXE 安装包，内含 x86 原生播放器，支持 Windows 7 SP1、8、8.1、10 和 11。
+当前版本：1.0.1.0。发布文件为需要安装的 EXE 安装包，安装后由外壳程序 `开锁哥17787860873.exe` 与核心组件 `LockKingPlayerCore.dll` 组成（绿色版为独立单 exe），支持 Windows 7 SP1、8、8.1、10 和 11。
 
 ## 从源码构建
 
@@ -26,7 +26,7 @@ msbuild .\native\LockKingPlayerNative.vcxproj /m /p:Configuration=Release /p:Pla
 
 输出安装包：`publish-native/LockKingPlayerSetup_1.0.1.0_x86.exe`。安装与卸载均为简体中文界面，提供安装位置选择、开始菜单、可选桌面快捷方式及卸载程序，不删除用户已有的播放列表和设置。
 
-公开仓库仅包含原生源码、必要资源及构建配置，不包含网站、Microsoft Store 打包文件、旧 .NET 实现、测试音乐或本地生成物。
+公开仓库仅包含原生源码、必要资源及构建配置，不包含网站、Microsoft Store 打包文件、测试音乐或本地生成物。
 
 ## 隐私
 

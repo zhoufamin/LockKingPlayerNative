@@ -3,12 +3,43 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace lockking::ui {
 namespace {
 
 constexpr wchar_t SliderClassName[] = L"LockKingNativeSlider";
 constexpr COLORREF SliderBackground = RGB(7, 30, 52);
+constexpr int SliderSpectrumBands = 64;
+
+// HSV 取色：沿色相过渡，避免 RGB 直接插值出现浑浊的中间色和明显接缝。
+COLORREF HsvToRgb(float h, float s, float v) {
+    const float c = v * s;
+    const float hp = h / 60.0f;
+    const float x = c * (1.0f - std::fabs(std::fmod(hp, 2.0f) - 1.0f));
+    float rf = 0.0f;
+    float gf = 0.0f;
+    float bf = 0.0f;
+    if (hp < 1.0f) {
+        rf = c; gf = x;
+    } else if (hp < 2.0f) {
+        rf = x; gf = c;
+    } else if (hp < 3.0f) {
+        gf = c; bf = x;
+    } else if (hp < 4.0f) {
+        gf = x; bf = c;
+    } else if (hp < 5.0f) {
+        rf = x; bf = c;
+    } else {
+        rf = c; bf = x;
+    }
+    const float m = v - c;
+    return RGB(
+        static_cast<int>((rf + m) * 255.0f + 0.5f),
+        static_cast<int>((gf + m) * 255.0f + 0.5f),
+        static_cast<int>((bf + m) * 255.0f + 0.5f));
+}
 
 struct SliderState {
     int minimum = 0;
@@ -19,6 +50,11 @@ struct SliderState {
     bool volume = false;
     bool vertical = false;
     bool dragging = false;
+    float levels[SliderSpectrumBands] = {};
+    float peaks[SliderSpectrumBands] = {};
+    int levelCount = 0;
+    // 平滑后的频谱能量：快攻慢放，让前端眼形随频谱峰值张开、回落。
+    float energy = 0.0f;
 };
 
 SliderState* State(HWND hwnd) {
@@ -102,9 +138,32 @@ void FillRoundedRectangle(HDC dc, const RECT& rect, COLORREF start, COLORREF end
 
 void PaintSlider(HWND hwnd, const SliderState& state) {
     PAINTSTRUCT paint{};
-    HDC dc = BeginPaint(hwnd, &paint);
+    HDC target = BeginPaint(hwnd, &paint);
     RECT client{};
     GetClientRect(hwnd, &client);
+    if (client.right <= 0 || client.bottom <= 0) {
+        EndPaint(hwnd, &paint);
+        return;
+    }
+
+    // 先画到内存位图，方便对水滴边缘做抗锯齿。
+    HDC dc = CreateCompatibleDC(target);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = client.right;
+    bmi.bmiHeader.biHeight = -client.bottom;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(target, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (dib == nullptr || bits == nullptr) {
+        DeleteDC(dc);
+        EndPaint(hwnd, &paint);
+        return;
+    }
+    const HGDIOBJ oldBitmap = SelectObject(dc, dib);
+
     const HBRUSH background = CreateSolidBrush(state.vertical ? RGB(5, 24, 43) : SliderBackground);
     FillRect(dc, &client, background);
     DeleteObject(background);
@@ -120,20 +179,100 @@ void PaintSlider(HWND hwnd, const SliderState& state) {
         FillRoundedRectangle(dc, track, inactive, inactive, 4, true);
     } else {
         const int centerY = client.bottom / 2;
-        RECT track{ radius, centerY - 2, std::max(radius, static_cast<int>(client.right) - radius), centerY + 2 };
-        FillRoundedRectangle(dc, track, inactive, inactive, 4, false);
+        // 进度条下方铺一层贴近底色的底槽，只做背景，不抢彩条。
+        const int trackHalf = state.volume ? 2 : 3;
+        RECT track{ radius, centerY - trackHalf, std::max(radius, static_cast<int>(client.right) - radius), centerY + trackHalf };
+        // 底色和音量条下方的轨道颜色保持一致，两端也做成完整圆角。
+        const COLORREF trackBack = state.volume ? inactive : RGB(52, 88, 113);
+        FillRoundedRectangle(dc, track, trackBack, trackBack, trackHalf * 2, false);
         RECT active = track;
         active.right = std::max(active.left, (thumb.left + thumb.right) / 2);
         if (active.right > active.left) {
-            FillRoundedRectangle(dc, active,
-                enabled ? RGB(82, 202, 232) : RGB(120, 139, 150),
-                enabled ? RGB(31, 139, 196) : RGB(96, 112, 122), 4, false);
+            if (enabled && !state.volume) {
+                // 用频谱做进度条：填充段是一条横向迷你频谱，
+                // 每一列按对应频段的能量决定高度，配色和参考图一致。
+                const int startX = static_cast<int>(track.left);
+                const int headX = static_cast<int>(active.right);
+                if (headX > startX) {
+                    const int width = static_cast<int>(client.right);
+                    const int height = static_cast<int>(client.bottom);
+                    const float cy = static_cast<float>(height) * 0.5f;
+                    const float span = static_cast<float>(std::max(1, headX - startX));
+                    auto* pixels = static_cast<unsigned char*>(bits);
+                    const auto blendPixel = [&](int x, int y, int r, int g, int b, float alpha) {
+                        unsigned char* px = pixels +
+                            (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                                static_cast<std::size_t>(x)) * 4;
+                        const float keep = 1.0f - alpha;
+                        px[0] = static_cast<unsigned char>(std::lround(b * alpha + px[0] * keep));
+                        px[1] = static_cast<unsigned char>(std::lround(g * alpha + px[1] * keep));
+                        px[2] = static_cast<unsigned char>(std::lround(r * alpha + px[2] * keep));
+                    };
+                    // 完整一圈色相（蓝210° → 黄60° → 粉330° → 蓝210°）匀速过渡：
+                    // 饱和度、亮度恒定，没有暗带，任何位置都没有明显接缝。
+                    const auto barColor = [](float t) -> COLORREF {
+                        float h = 210.0f - 360.0f * std::clamp(t, 0.0f, 1.0f);
+                        if (h < 0.0f) {
+                            h += 360.0f;
+                        }
+                        return HsvToRgb(h, 1.0f, 1.0f);
+                    };
+                    // 只取最强的一个频段，让条身保持水平，不向上起伏。
+                    const float half = 3.0f;
+                    // 像第二个频谱一样持续向前推：整条色带缓慢、平滑地向右流动。
+                    const float animationTime =
+                        static_cast<float>(GetTickCount() % 100000) / 1000.0f;
+                    const float phase = std::fmod(animationTime * 0.45f, 1.0f);
+                    for (int x = startX; x < headX; ++x) {
+                        const float base = std::clamp(
+                            static_cast<float>(x - startX) / span, 0.0f, 1.0f);
+                        const float u = std::fmod(base - phase + 1.0f, 1.0f);
+                        const COLORREF color = barColor(u);
+                        const float br = static_cast<float>(GetRValue(color));
+                        const float bg = static_cast<float>(GetGValue(color));
+                        const float bb = static_cast<float>(GetBValue(color));
+                        // 前后两端做圆角（胶囊形），与底槽的圆角一致。
+                        const auto capHalfAt = [&](float distance) {
+                            if (distance >= half) {
+                                return half;
+                            }
+                            const float k = std::max(0.0f, half - distance) / half;
+                            return half * std::sqrt(std::max(0.0f, 1.0f - k * k));
+                        };
+                        const float columnHalf = std::min(
+                            capHalfAt(static_cast<float>(x - startX) + 0.5f),
+                            capHalfAt(static_cast<float>(headX - x) - 0.5f));
+                        for (int y = 0; y < height; ++y) {
+                            const float overlap =
+                                std::min(static_cast<float>(y) + 1.0f, cy + columnHalf) -
+                                std::max(static_cast<float>(y), cy - columnHalf);
+                            if (overlap <= 0.0f) {
+                                continue;
+                            }
+                            blendPixel(x, y,
+                                static_cast<int>(br), static_cast<int>(bg), static_cast<int>(bb),
+                                std::min(1.0f, overlap));
+                        }
+                    }
+                }
+            } else {
+                FillRoundedRectangle(dc, active,
+                    enabled ? RGB(82, 202, 232) : RGB(120, 139, 150),
+                    enabled ? RGB(31, 139, 196) : RGB(96, 112, 122), 4, false);
+            }
         }
     }
 
-    FillRoundedRectangle(dc, thumb,
-        enabled ? RGB(105, 216, 244) : RGB(177, 189, 196),
-        enabled ? RGB(34, 145, 205) : RGB(125, 139, 147), radius * 2, true);
+    if (state.volume || state.vertical) {
+        FillRoundedRectangle(dc, thumb,
+            enabled ? RGB(105, 216, 244) : RGB(177, 189, 196),
+            enabled ? RGB(34, 145, 205) : RGB(125, 139, 147), radius * 2, true);
+    }
+
+    BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(dib);
+    DeleteDC(dc);
     EndPaint(hwnd, &paint);
 }
 
@@ -150,11 +289,18 @@ LRESULT CALLBACK SliderProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
         return TRUE;
     }
     case WM_NCDESTROY:
+        KillTimer(hwnd, 1);
         delete state;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         return 0;
     case WM_ERASEBKGND:
         return 1;
+    case WM_TIMER:
+        if (wParam == 1) {
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        break;
     case WM_SETCURSOR:
         if (IsWindowEnabled(hwnd)) {
             SetCursor(LoadCursorW(nullptr, IDC_HAND));
@@ -319,6 +465,26 @@ HWND CreateSliderControl(HWND parent, int id, HINSTANCE instance, bool volumeSli
 
 HWND CreateEqualizerSliderControl(HWND parent, int id, HINSTANCE instance) {
     return CreateSliderWithMode(parent, id, instance, 2);
+}
+
+void SetSliderSpectrum(HWND slider, const float* levels, const float* peaks, int count) {
+    SliderState* state = State(slider);
+    if (state == nullptr || levels == nullptr) {
+        return;
+    }
+    const int bands = std::clamp(count, 0, SliderSpectrumBands);
+    float level = 0.0f;
+    for (int i = 0; i < bands; ++i) {
+        state->levels[i] = std::isfinite(levels[i])
+            ? std::clamp(levels[i], 0.0f, 1.0f) : 0.0f;
+        state->peaks[i] = peaks != nullptr && std::isfinite(peaks[i])
+            ? std::clamp(peaks[i], 0.0f, 1.0f) : 0.0f;
+        level = std::max(level, state->levels[i]);
+    }
+    // 平滑跟随：起势柔和、回落慢一点，像频谱那样自然，不要生硬跳动。
+    state->energy += (level - state->energy) * (level > state->energy ? 0.45f : 0.12f);
+    state->levelCount = bands;
+    InvalidateRect(slider, nullptr, FALSE);
 }
 
 } // namespace ui

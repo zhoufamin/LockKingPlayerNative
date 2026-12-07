@@ -35,7 +35,8 @@ struct MediaMetadata {
 class MediaEnginePlayer final {
 public:
     static constexpr int EqualizerBandCount = 10;
-    static constexpr int SpectrumBandCount = 24;
+    static constexpr int SpectrumBandCount = 64;
+    static constexpr int WaveformPointCount = 512;
 
     static double QueryDuration(const std::wstring& path);
     static MediaMetadata QueryMetadata(const std::wstring& path);
@@ -68,6 +69,8 @@ public:
     void SetEqualizerGain(int band, float gainDb);
     float GetEqualizerGain(int band) const;
     std::array<float, SpectrumBandCount> GetSpectrum() const;
+    // 取最近的时域波形采样（-1..1），供示波显示使用。
+    std::array<float, WaveformPointCount> GetWaveform() const;
 
 private:
     struct Impl;

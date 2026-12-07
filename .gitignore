@@ -1,9 +1,7 @@
 # Build outputs
-bin/
 installer/Output/
-obj/
 native/obj/
-publish/
+build-native/
 publish-native/
 *.pdb
 *.ilk
@@ -26,16 +24,6 @@ native/.vs/
 # Local-only website and Microsoft Store packaging
 /备案开锁/
 /store/
-
-# Legacy .NET implementation (not part of the native open-source release)
-/MainForm.cs
-/MainForm.Designer.cs
-/Program.cs
-/LockKingPlayer.csproj
-/LockKingPlayer.csproj.user
-/LockKingPlayer.sln
-/Services/
-/Models/
 
 # Local music, lyrics, and test material
 *.mp3

@@ -131,24 +131,6 @@ std::wstring FormatGain(float gain) {
     return stream.str();
 }
 
-void WriteString(const std::wstring& filePath, const wchar_t* section, const wchar_t* key,
-    const std::wstring& value) {
-    WritePrivateProfileStringW(section, key, value.c_str(), filePath.c_str());
-}
-
-void WriteInt(const std::wstring& filePath, const wchar_t* section, const wchar_t* key, int value) {
-    WriteString(filePath, section, key, std::to_wstring(value));
-}
-
-void WriteOptionalInt(const std::wstring& filePath, const wchar_t* section, const wchar_t* key,
-    const std::optional<int>& value) {
-    if (value) {
-        WriteInt(filePath, section, key, *value);
-    } else {
-        WritePrivateProfileStringW(section, key, nullptr, filePath.c_str());
-    }
-}
-
 std::optional<SavedWindowBounds> ReadWindowBounds(const std::wstring& filePath, const wchar_t* section,
     int minWidth = 270, int minHeight = 168) {
     if (ReadInt(filePath, section, L"Saved", 0) == 0) {
@@ -164,40 +146,6 @@ std::optional<SavedWindowBounds> ReadWindowBounds(const std::wstring& filePath, 
     bounds.offsetX = ReadInt(filePath, section, L"OffsetX", 0);
     bounds.offsetY = ReadInt(filePath, section, L"OffsetY", 0);
     return bounds;
-}
-
-void WriteWindowBounds(const std::wstring& filePath, const wchar_t* section,
-    const std::optional<SavedWindowBounds>& bounds) {
-    if (!bounds) {
-        WritePrivateProfileStringW(section, nullptr, nullptr, filePath.c_str());
-        return;
-    }
-    WriteInt(filePath, section, L"Saved", 1);
-    WriteInt(filePath, section, L"X", bounds->x);
-    WriteInt(filePath, section, L"Y", bounds->y);
-    WriteInt(filePath, section, L"Width", bounds->width);
-    WriteInt(filePath, section, L"Height", bounds->height);
-    WriteInt(filePath, section, L"Visible", bounds->visible ? 1 : 0);
-    WriteInt(filePath, section, L"Attached", bounds->attached ? 1 : 0);
-    WriteInt(filePath, section, L"OffsetX", bounds->offsetX);
-    WriteInt(filePath, section, L"OffsetY", bounds->offsetY);
-}
-
-bool EnsureUnicodeFile(const std::wstring& filePath) {
-    HANDLE file = CreateFileW(filePath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    LARGE_INTEGER size{};
-    bool succeeded = GetFileSizeEx(file, &size) != 0;
-    if (succeeded && size.QuadPart == 0) {
-        const unsigned char bom[] = { 0xff, 0xfe };
-        DWORD written = 0;
-        succeeded = WriteFile(file, bom, sizeof(bom), &written, nullptr) != 0 && written == sizeof(bom);
-    }
-    CloseHandle(file);
-    return succeeded;
 }
 
 } // namespace
@@ -240,10 +188,54 @@ AppSettings SettingsStore::Load() const {
         settings.equalizerWindow = ReadWindowBounds(path_, L"EqualizerWindow");
         settings.alwaysOnTop = ReadInt(path_, PlayerSection, L"AlwaysOnTop", 0) != 0;
         settings.equalizerEnabled = ReadInt(path_, PlayerSection, L"EqEnabled", 0) != 0;
+        settings.trackInfoPopup = ReadInt(path_, PlayerSection, L"TrackInfoPopup", 1) != 0;
         for (std::size_t index = 0; index < settings.equalizerGains.size(); ++index) {
             const std::wstring key = L"EqGain" + std::to_wstring(index);
             settings.equalizerGains[index] = ParseGain(ReadString(path_, PlayerSection, key.c_str(), L"0"));
         }
+
+        // 旧版本默认关闭自动更新；升级后首次加载强制开启一次，之后尊重用户勾选。
+        const bool mediaAutoUpdateMigrated =
+            ReadInt(path_, L"MediaLibrary", L"AutoUpdateDefaultOn", 0) != 0;
+        settings.mediaLibraryAutoUpdate = mediaAutoUpdateMigrated
+            ? ReadInt(path_, L"MediaLibrary", L"AutoUpdate", 1) != 0
+            : true;
+        const int mlCount = std::clamp(ReadInt(path_, L"MediaLibrary", L"Count", 0), 0, 256);
+        for (int index = 0; index < mlCount; ++index) {
+            const std::wstring folder = ReadString(path_, L"MediaLibrary",
+                (L"Folder" + std::to_wstring(index)).c_str());
+            if (!IsBlank(folder)) {
+                settings.mediaLibraryFolders.push_back(folder);
+            }
+        }
+
+        settings.desktopLyrics.visible = ReadInt(path_, L"DesktopLyrics", L"Visible", 0) != 0;
+        settings.desktopLyrics.x = ReadInt(path_, L"DesktopLyrics", L"X", 100);
+        settings.desktopLyrics.y = ReadInt(path_, L"DesktopLyrics", L"Y", 100);
+        settings.desktopLyrics.locked = ReadInt(path_, L"DesktopLyrics", L"Locked", 0) != 0;
+        settings.desktopLyrics.fontSize = std::clamp(ReadInt(path_, L"DesktopLyrics", L"FontSize", 28), 12, 72);
+        settings.desktopLyrics.color = static_cast<COLORREF>(ReadInt(path_, L"DesktopLyrics", L"Color",
+            static_cast<int>(RGB(255, 255, 255))));
+        settings.desktopLyrics.color2 = static_cast<COLORREF>(ReadInt(path_, L"DesktopLyrics", L"Color2",
+            static_cast<int>(settings.desktopLyrics.color)));
+        settings.desktopLyrics.color3 = static_cast<COLORREF>(ReadInt(path_, L"DesktopLyrics", L"Color3",
+            static_cast<int>(settings.desktopLyrics.color)));
+        settings.lyricsAutoFit = ReadInt(path_, L"Lyrics", L"AutoFit", 1) != 0;
+        settings.lyricsFullscreen = ReadInt(path_, L"Lyrics", L"Fullscreen", 0) != 0;
+        settings.lyricsColor = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"Color",
+            static_cast<int>(RGB(225, 249, 255))));
+        settings.panelLyricsFontSize = std::clamp(ReadInt(path_, L"Lyrics", L"PanelFontSize", 16), 12, 28);
+        settings.fullscreenLyricsFontSize = std::clamp(ReadInt(path_, L"Lyrics", L"FullscreenFontSize", 28), 12, 48);
+        settings.fullscreenLyricsColor = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"FullscreenColor",
+            static_cast<int>(RGB(225, 249, 255))));
+        settings.lyricsColor2 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"Color2",
+            static_cast<int>(settings.lyricsColor)));
+        settings.lyricsColor3 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"Color3",
+            static_cast<int>(settings.lyricsColor)));
+        settings.fullscreenLyricsColor2 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"FullscreenColor2",
+            static_cast<int>(settings.fullscreenLyricsColor)));
+        settings.fullscreenLyricsColor3 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"FullscreenColor3",
+            static_cast<int>(settings.fullscreenLyricsColor)));
 
         settings.currentTrackPath = ReadString(path_, PlaylistSection, L"CurrentTrackPath");
         const int count = ReadInt(path_, PlaylistSection, L"Count", 0);
@@ -324,61 +316,143 @@ void SettingsStore::Save(const AppSettings& settings) const {
                 return;
             }
         }
-        if (!EnsureUnicodeFile(path_)) {
+
+        // 一次性在内存里拼好整个 INI 再写盘，避免逐项写盘导致保存/关闭卡顿。
+        std::wstring text;
+        text.reserve(4096 + settings.playlist.size() * 48);
+        const auto appendSection = [&text](const std::wstring& name) {
+            text += L"[";
+            text += name;
+            text += L"]\r\n";
+        };
+        const auto appendValue = [&text](const std::wstring& key, const std::wstring& value) {
+            text += key;
+            text += L"=";
+            text += value;
+            text += L"\r\n";
+        };
+        const auto appendInt = [&appendValue](const std::wstring& key, int value) {
+            appendValue(key, std::to_wstring(value));
+        };
+        const auto appendOptionalInt = [&appendInt](const std::wstring& key, const std::optional<int>& value) {
+            if (value) {
+                appendInt(key, *value);
+            }
+        };
+        const auto appendBounds = [&appendSection, &appendInt](const std::wstring& section,
+            const std::optional<SavedWindowBounds>& bounds) {
+            if (!bounds) {
+                return;
+            }
+            appendSection(section);
+            appendInt(L"Saved", 1);
+            appendInt(L"X", bounds->x);
+            appendInt(L"Y", bounds->y);
+            appendInt(L"Width", bounds->width);
+            appendInt(L"Height", bounds->height);
+            appendInt(L"Visible", bounds->visible ? 1 : 0);
+            appendInt(L"Attached", bounds->attached ? 1 : 0);
+            appendInt(L"OffsetX", bounds->offsetX);
+            appendInt(L"OffsetY", bounds->offsetY);
+        };
+
+        appendSection(PlayerSection);
+        appendInt(L"Volume", settings.volume);
+        appendInt(L"IsMuted", settings.isMuted ? 1 : 0);
+        appendInt(L"PlaybackMode", static_cast<int>(settings.playbackMode));
+        appendOptionalInt(L"WindowX", settings.windowX);
+        appendOptionalInt(L"WindowY", settings.windowY);
+        appendInt(L"WindowWidth", settings.windowWidth);
+        appendInt(L"WindowHeight", settings.windowHeight);
+        appendInt(L"CompactLayout", 2);
+        appendInt(L"MiniMode", settings.miniMode ? 1 : 0);
+        appendOptionalInt(L"MiniWindowX", settings.miniWindowX);
+        appendOptionalInt(L"MiniWindowY", settings.miniWindowY);
+        appendInt(L"MiniLyricsWidth", settings.miniLyricsWidth);
+        appendInt(L"AlwaysOnTop", settings.alwaysOnTop ? 1 : 0);
+        appendInt(L"EqEnabled", settings.equalizerEnabled ? 1 : 0);
+        appendInt(L"TrackInfoPopup", settings.trackInfoPopup ? 1 : 0);
+        for (std::size_t index = 0; index < settings.equalizerGains.size(); ++index) {
+            appendValue(L"EqGain" + std::to_wstring(index), FormatGain(settings.equalizerGains[index]));
+        }
+        appendBounds(L"MiniLyricsWindow", settings.miniLyricsWindow);
+        appendBounds(L"LyricsWindow", settings.lyricsWindow);
+        appendBounds(L"PlaylistWindow", settings.playlistWindow);
+        appendBounds(L"EqualizerWindow", settings.equalizerWindow);
+
+        appendSection(L"MediaLibrary");
+        appendInt(L"AutoUpdate", settings.mediaLibraryAutoUpdate ? 1 : 0);
+        appendInt(L"AutoUpdateDefaultOn", 1);
+        appendInt(L"Count", static_cast<int>(settings.mediaLibraryFolders.size()));
+        for (std::size_t index = 0; index < settings.mediaLibraryFolders.size(); ++index) {
+            appendValue(L"Folder" + std::to_wstring(index), settings.mediaLibraryFolders[index]);
+        }
+
+        appendSection(L"DesktopLyrics");
+        appendInt(L"Visible", settings.desktopLyrics.visible ? 1 : 0);
+        appendInt(L"X", settings.desktopLyrics.x);
+        appendInt(L"Y", settings.desktopLyrics.y);
+        appendInt(L"Locked", settings.desktopLyrics.locked ? 1 : 0);
+        appendInt(L"FontSize", settings.desktopLyrics.fontSize);
+        appendInt(L"Color", static_cast<int>(settings.desktopLyrics.color));
+        appendInt(L"Color2", static_cast<int>(settings.desktopLyrics.color2));
+        appendInt(L"Color3", static_cast<int>(settings.desktopLyrics.color3));
+        appendSection(L"Lyrics");
+        appendInt(L"AutoFit", settings.lyricsAutoFit ? 1 : 0);
+        appendInt(L"Fullscreen", settings.lyricsFullscreen ? 1 : 0);
+        appendInt(L"Color", static_cast<int>(settings.lyricsColor));
+        appendInt(L"Color2", static_cast<int>(settings.lyricsColor2));
+        appendInt(L"Color3", static_cast<int>(settings.lyricsColor3));
+        appendInt(L"PanelFontSize", settings.panelLyricsFontSize);
+        appendInt(L"FullscreenFontSize", settings.fullscreenLyricsFontSize);
+        appendInt(L"FullscreenColor", static_cast<int>(settings.fullscreenLyricsColor));
+        appendInt(L"FullscreenColor2", static_cast<int>(settings.fullscreenLyricsColor2));
+        appendInt(L"FullscreenColor3", static_cast<int>(settings.fullscreenLyricsColor3));
+
+        appendSection(PlaylistSection);
+        appendValue(L"CurrentTrackPath", settings.currentTrackPath);
+        appendValue(L"Count", std::to_wstring(settings.playlist.size()));
+        for (std::size_t index = 0; index < settings.playlist.size(); ++index) {
+            appendValue(L"Track" + std::to_wstring(index), settings.playlist[index]);
+        }
+
+        appendSection(L"Playlists");
+        appendInt(L"Count", static_cast<int>(settings.playlists.size()));
+        appendInt(L"Current", settings.currentPlaylistIndex);
+        for (std::size_t index = 0; index < settings.playlists.size(); ++index) {
+            const SavedPlaylist& saved = settings.playlists[index];
+            const std::wstring section = L"Playlist." + std::to_wstring(index);
+            appendSection(section);
+            appendValue(L"Name", saved.name);
+            appendValue(L"CurrentTrackPath", saved.currentTrackPath);
+            appendValue(L"Count", std::to_wstring(saved.tracks.size()));
+            for (std::size_t trackIndex = 0; trackIndex < saved.tracks.size(); ++trackIndex) {
+                appendValue(L"Track" + std::to_wstring(trackIndex), saved.tracks[trackIndex]);
+            }
+        }
+
+        // 先写临时文件再原子替换，避免中途失败把原配置截断。
+        const std::wstring tempPath = path_ + L".tmp";
+        HANDLE file = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
             return;
         }
-
-        WriteInt(path_, PlayerSection, L"Volume", settings.volume);
-        WriteInt(path_, PlayerSection, L"IsMuted", settings.isMuted ? 1 : 0);
-        WriteInt(path_, PlayerSection, L"PlaybackMode", static_cast<int>(settings.playbackMode));
-        WriteOptionalInt(path_, PlayerSection, L"WindowX", settings.windowX);
-        WriteOptionalInt(path_, PlayerSection, L"WindowY", settings.windowY);
-        WriteInt(path_, PlayerSection, L"WindowWidth", settings.windowWidth);
-        WriteInt(path_, PlayerSection, L"WindowHeight", settings.windowHeight);
-        WriteInt(path_, PlayerSection, L"CompactLayout", 2);
-        WriteInt(path_, PlayerSection, L"MiniMode", settings.miniMode ? 1 : 0);
-        WriteOptionalInt(path_, PlayerSection, L"MiniWindowX", settings.miniWindowX);
-        WriteOptionalInt(path_, PlayerSection, L"MiniWindowY", settings.miniWindowY);
-        WriteInt(path_, PlayerSection, L"MiniLyricsWidth", settings.miniLyricsWidth);
-        WriteWindowBounds(path_, L"MiniLyricsWindow", settings.miniLyricsWindow);
-        WriteWindowBounds(path_, L"LyricsWindow", settings.lyricsWindow);
-        WriteWindowBounds(path_, L"PlaylistWindow", settings.playlistWindow);
-        WriteWindowBounds(path_, L"EqualizerWindow", settings.equalizerWindow);
-        WriteInt(path_, PlayerSection, L"AlwaysOnTop", settings.alwaysOnTop ? 1 : 0);
-        WriteInt(path_, PlayerSection, L"EqEnabled", settings.equalizerEnabled ? 1 : 0);
-        for (std::size_t index = 0; index < settings.equalizerGains.size(); ++index) {
-            const std::wstring key = L"EqGain" + std::to_wstring(index);
-            WriteString(path_, PlayerSection, key.c_str(), FormatGain(settings.equalizerGains[index]));
+        const unsigned char bom[] = { 0xff, 0xfe };
+        DWORD written = 0;
+        bool ok = WriteFile(file, bom, sizeof(bom), &written, nullptr) != 0 && written == sizeof(bom);
+        if (ok && !text.empty()) {
+            ok = WriteFile(file, text.data(),
+                static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr) != 0;
         }
-
-        WritePrivateProfileStringW(PlaylistSection, nullptr, nullptr, path_.c_str());
-        WriteString(path_, PlaylistSection, L"CurrentTrackPath", settings.currentTrackPath);
-        WriteString(path_, PlaylistSection, L"Count",
-            std::to_wstring(static_cast<unsigned long long>(settings.playlist.size())));
-        for (std::size_t index = 0; index < settings.playlist.size(); ++index) {
-            const std::wstring key = L"Track" + std::to_wstring(index);
-            WriteString(path_, PlaylistSection, key.c_str(), settings.playlist[index]);
+        CloseHandle(file);
+        if (!ok) {
+            DeleteFileW(tempPath.c_str());
+            return;
         }
-
-        const int previousCount = std::clamp(ReadInt(path_, L"Playlists", L"Count", 0), 0, 128);
-        const int playlistCount = static_cast<int>(settings.playlists.size());
-        WriteInt(path_, L"Playlists", L"Count", playlistCount);
-        WriteInt(path_, L"Playlists", L"Current", settings.currentPlaylistIndex);
-        for (int index = 0; index < std::max(previousCount, playlistCount); ++index) {
-            const std::wstring section = L"Playlist." + std::to_wstring(index);
-            if (index >= playlistCount) {
-                WritePrivateProfileStringW(section.c_str(), nullptr, nullptr, path_.c_str());
-                continue;
-            }
-            const SavedPlaylist& saved = settings.playlists[static_cast<std::size_t>(index)];
-            WritePrivateProfileStringW(section.c_str(), nullptr, nullptr, path_.c_str());
-            WriteString(path_, section.c_str(), L"Name", saved.name);
-            WriteString(path_, section.c_str(), L"CurrentTrackPath", saved.currentTrackPath);
-            WriteString(path_, section.c_str(), L"Count", std::to_wstring(saved.tracks.size()));
-            for (std::size_t trackIndex = 0; trackIndex < saved.tracks.size(); ++trackIndex) {
-                const std::wstring key = L"Track" + std::to_wstring(trackIndex);
-                WriteString(path_, section.c_str(), key.c_str(), saved.tracks[trackIndex]);
-            }
+        if (!MoveFileExW(tempPath.c_str(), path_.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileW(tempPath.c_str());
         }
     } catch (...) {
         // 配置写入失败不影响播放器退出。

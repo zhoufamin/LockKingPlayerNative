@@ -1,6 +1,6 @@
 #define MyAppName "开锁哥17787860873"
 #define MyAppVersion "1.0.1.0"
-#define MyAppPublisher "周师"
+#define MyAppPublisher "周师开锁服务部"
 #define MyAppURL "https://www.zsfks.top/"
 #define MyAppExeName "开锁哥17787860873.exe"
 
@@ -22,7 +22,7 @@ LicenseFile=License.zh-CN.txt
 ShowLanguageDialog=no
 OutputDir=..\publish-native
 OutputBaseFilename=LockKingPlayerSetup_1.0.1.0_x86
-SetupIconFile=..\favicon.ico
+SetupIconFile=..\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
 SolidCompression=yes
@@ -35,7 +35,7 @@ VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
-VersionInfoCopyright=Copyright (c) 2026 周师
+VersionInfoCopyright=Copyright (c) 2026 周师开锁服务部
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -65,8 +65,11 @@ WizardUninstalling=卸载状态
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务："; Flags: unchecked
 
 [Files]
-Source: "..\publish-native\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build-native\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build-native\LockKingPlayerCore.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
