@@ -2192,7 +2192,7 @@ void MainWindow::ShowInitialPanels() {
             ShowWindow(PanelHandle(kind), SW_HIDE);
         }
         hasNormalWindowRect_ = GetWindowRect(hwnd_, &normalWindowRect_) != FALSE;
-        ToggleMiniMode();
+        ToggleMiniMode(false);
         if (settings_.miniLyricsWindow) {
             visible[static_cast<std::size_t>(PanelKind::Lyrics)] = settings_.miniLyricsWindow->visible;
         }
@@ -2300,6 +2300,16 @@ void MainWindow::ShowPanel(PanelKind kind, bool show) {
     } else {
         RECT bounds{};
         GetWindowRect(panel, &bounds);
+        const std::size_t index = static_cast<std::size_t>(kind);
+        if (panelAttached_[index]) {
+            RECT mainBounds{};
+            GetWindowRect(hwnd_, &mainBounds);
+            SetWindowPos(panel, nullptr,
+                mainBounds.left + panelOffsets_[index].x,
+                mainBounds.top + panelOffsets_[index].y,
+                0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            GetWindowRect(panel, &bounds);
+        }
         UpdatePanelAttachment(kind, bounds);
     }
     ShowWindow(panel, SW_SHOWNA);
@@ -3587,6 +3597,13 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             UpdateProgress();
             return 0;
         }
+        if (wParam == IDT_TRACK_TOOLTIP) {
+            KillTimer(hwnd_, IDT_TRACK_TOOLTIP);
+            const int item = pendingTrackTooltipItem_;
+            pendingTrackTooltipItem_ = -1;
+            ShowPlaylistTooltip(item);
+            return 0;
+        }
 
         break;
 
@@ -3742,8 +3759,8 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             } else if (control == listButton_) {
                 tooltipText_ = IsWindowVisible(playlistWindow_) ? L"隐藏播放列表窗口" : L"显示播放列表窗口";
             } else if (control == equalizerButton_) {
-                tooltipText_ = IsWindowVisible(equalizerWindow_) ? L"隐藏均衡器窗口 (F8)" :
-                    L"显示均衡器窗口 (F8)";
+                tooltipText_ = IsWindowVisible(equalizerWindow_) ? L"隐藏均衡器窗口 (F7)" :
+                    L"显示均衡器窗口 (F7)";
             } else if (control == previousButton_) {
                 tooltipText_ = L"上一曲 (F3)";
             } else if (control == playButton_) {
@@ -3805,6 +3822,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         ShowWindow(hwnd_, SW_HIDE);
         RemoveTrayIcon();
         KillTimer(hwnd_, IDT_UI_TIMER);
+        KillTimer(hwnd_, IDT_TRACK_TOOLTIP);
         DragAcceptFiles(hwnd_, FALSE);
         if (!settingsSavedOnClose_) {
             SaveSettings();
@@ -4105,7 +4123,7 @@ void MainWindow::ShowLogoMenu() {
     }
 }
 
-void MainWindow::ToggleMiniMode() {
+void MainWindow::ToggleMiniMode(bool saveSettings) {
     if (hwnd_ == nullptr) {
         return;
     }
@@ -4221,7 +4239,9 @@ void MainWindow::ToggleMiniMode() {
     }
     Layout();
     InvalidateRect(hwnd_, nullptr, FALSE);
-    SaveSettingsNow();
+    if (saveSettings) {
+        SaveSettingsNow();
+    }
 }
 
 void MainWindow::UpdateSpectrum() {
@@ -6258,6 +6278,8 @@ void MainWindow::UpdatePlaylistTooltip(int item) {
     if (tooltip_ == nullptr || playlistBox_ == nullptr) {
         return;
     }
+    KillTimer(hwnd_, IDT_TRACK_TOOLTIP);
+    pendingTrackTooltipItem_ = -1;
     if (!settings_.trackInfoPopup) {
         item = -1;
     }
@@ -6271,10 +6293,29 @@ void MainWindow::UpdatePlaylistTooltip(int item) {
         trackTooltipActive_ = false;
     }
     tooltipPlaylistItem_ = -1;
+    SendMessageW(tooltip_, TTM_POP, 0, 0);
     if (item < 0) {
-        SendMessageW(tooltip_, TTM_POP, 0, 0);
         return;
     }
+
+    RECT itemRect{};
+    if (SendMessageW(playlistBox_, LB_GETITEMRECT, item, reinterpret_cast<LPARAM>(&itemRect)) == LB_ERR) {
+        return;
+    }
+    pendingTrackTooltipItem_ = item;
+    SetTimer(hwnd_, IDT_TRACK_TOOLTIP, 1000, nullptr);
+}
+
+void MainWindow::ShowPlaylistTooltip(int item) {
+    if (tooltip_ == nullptr || playlistBox_ == nullptr || item < 0 ||
+        item != hoveredPlaylistItem_ || !settings_.trackInfoPopup) {
+        return;
+    }
+    TOOLINFOW tool{ sizeof(tool) };
+    tool.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
+    tool.hwnd = hwnd_;
+    tool.uId = reinterpret_cast<UINT_PTR>(playlistBox_);
+    tool.lpszText = LPSTR_TEXTCALLBACKW;
 
     RECT itemRect{};
     if (SendMessageW(playlistBox_, LB_GETITEMRECT, item, reinterpret_cast<LPARAM>(&itemRect)) == LB_ERR) {

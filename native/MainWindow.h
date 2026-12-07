@@ -73,7 +73,7 @@ private:
     void RestoreFromTray();
     void RemoveTrayIcon();
     void DestroyPanelWindows();
-    void ToggleMiniMode();
+    void ToggleMiniMode(bool saveSettings = true);
     void ShowLogoMenu();
     void UpdateSpectrum();
     void DrawSpectrumVariant(HDC dc, const RECT& area, bool usingSkin);
@@ -151,6 +151,7 @@ private:
     void ShowPlaylistMenu(POINT screenPoint);
     void ShowConvertDialog();
     void UpdatePlaylistTooltip(int item);
+    void ShowPlaylistTooltip(int item);
     void UpdatePlaylistAddTooltipRect();
     void ExecutePlaylistCommand(int command);
     void OnPlaylistSearchChanged();
@@ -282,6 +283,7 @@ private:
     bool trackTooltipActive_ = false;
     int hoveredPlaylistItem_ = -1;
     int tooltipPlaylistItem_ = -1;
+    int pendingTrackTooltipItem_ = -1;
     bool closing_ = false;
     bool firstRun_ = false;
     bool settingsSavedOnClose_ = false;

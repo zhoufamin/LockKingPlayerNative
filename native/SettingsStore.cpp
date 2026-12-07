@@ -151,11 +151,32 @@ std::optional<SavedWindowBounds> ReadWindowBounds(const std::wstring& filePath, 
 } // namespace
 
 SettingsStore::SettingsStore() {
-    std::wstring directory = LocalAppDataPath();
-    if (!directory.empty() && directory.back() != L'\\' && directory.back() != L'/') {
-        directory.push_back(L'\\');
+    std::wstring legacyDirectory = LocalAppDataPath();
+    if (!legacyDirectory.empty() && legacyDirectory.back() != L'\\' && legacyDirectory.back() != L'/') {
+        legacyDirectory.push_back(L'\\');
     }
-    path_ = directory + L"LockKingPlayerNative\\settings.ini";
+    const std::wstring legacyPath = legacyDirectory + L"LockKingPlayerNative\\settings.ini";
+
+#ifdef LOCKKING_CORE_STATIC
+    path_ = legacyPath;
+#else
+    // 安装版配置保存在外壳 EXE 所在目录；绿色版仍使用原配置目录。
+    wchar_t executablePath[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, executablePath, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) {
+        std::wstring directory(executablePath, length);
+        const std::size_t separator = directory.find_last_of(L"\\/");
+        if (separator != std::wstring::npos) {
+            directory.erase(separator);
+            path_ = directory + L"\\settings.ini";
+            if (GetFileAttributesW(path_.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                CopyFileW(legacyPath.c_str(), path_.c_str(), TRUE);
+            }
+            return;
+        }
+    }
+    path_ = legacyPath;
+#endif
 }
 
 AppSettings SettingsStore::Load() const {

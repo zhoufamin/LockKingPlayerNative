@@ -855,17 +855,6 @@ void DrawSettingsCheckbox(HWND dialog, const DRAWITEMSTRUCT& item) {
     const HFONT font = reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
     ui::DrawText(item.hDC, text, font, label, disabled ? kSettingsMuted : kSettingsText,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    if ((item.itemState & ODS_FOCUS) != 0) {
-        RECT focus = item.rcItem;
-        InflateRect(&focus, -1, -1);
-        const HPEN focusPen = CreatePen(PS_SOLID, 1, kSettingsAccent);
-        const HGDIOBJ oldFocusPen = SelectObject(item.hDC, focusPen);
-        const HGDIOBJ oldFocusBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
-        RoundRect(item.hDC, focus.left, focus.top, focus.right, focus.bottom, 5, 5);
-        SelectObject(item.hDC, oldFocusBrush);
-        SelectObject(item.hDC, oldFocusPen);
-        DeleteObject(focusPen);
-    }
 }
 
 INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
