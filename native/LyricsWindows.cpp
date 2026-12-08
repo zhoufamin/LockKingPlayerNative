@@ -51,7 +51,7 @@ bool DesktopLyricsWindow::Create(HINSTANCE instance, const DesktopLyricsSettings
         exStyle |= WS_EX_TRANSPARENT;
     }
     hwnd_ = CreateWindowExW(exStyle, L"LockKingDesktopLyrics", L"", WS_POPUP,
-        settings.x, settings.y, 320, 50, nullptr, nullptr, instance, this);
+        settings.x, settings.y, std::max(80, settings.width), 50, nullptr, nullptr, instance, this);
     if (hwnd_ == nullptr) {
         return false;
     }
@@ -140,6 +140,7 @@ void DesktopLyricsWindow::SaveSettings(DesktopLyricsSettings& settings) const {
         if (GetWindowRect(hwnd_, &rect)) {
             settings.x = rect.left;
             settings.y = rect.top;
+            settings.width = rect.right - rect.left;
         }
     }
 }
@@ -195,7 +196,8 @@ void DesktopLyricsWindow::UpdateSize() {
     int wantH = size.cy + 10;
     RECT rect{};
     GetWindowRect(hwnd_, &rect);
-    int x = rect.left;
+    const int centerX = rect.left + (rect.right - rect.left) / 2;
+    int x = centerX - wantW / 2;
     int y = rect.top;
 
     HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
@@ -205,6 +207,8 @@ void DesktopLyricsWindow::UpdateSize() {
         const int workH = info.rcWork.bottom - info.rcWork.top;
         wantW = std::clamp(wantW, 80, workW);
         wantH = std::clamp(wantH, 24, workH);
+        // 宽度变化时保持歌词中心不动，避免整句歌词只向右扩展。
+        x = centerX - wantW / 2;
         const int minX = static_cast<int>(info.rcWork.left);
         const int maxX = static_cast<int>(std::max(info.rcWork.left, info.rcWork.right - wantW));
         const int minY = static_cast<int>(info.rcWork.top);

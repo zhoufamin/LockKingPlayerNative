@@ -67,7 +67,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Files]
 Source: "..\build-native\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build-native\LockKingPlayerCore.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "settings.ini"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
+Source: "settings.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion

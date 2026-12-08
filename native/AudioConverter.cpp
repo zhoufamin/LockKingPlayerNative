@@ -242,9 +242,6 @@ bool ConvertAudioFile(const std::wstring& inputPath,
             error = L"读取音频数据失败（" + HrToString(hr) + L"）";
             break;
         }
-        if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
-            break;
-        }
         if (sample) {
             hr = sink->WriteSample(streamIndex, sample.Get());
             if (FAILED(hr)) {
@@ -260,6 +257,10 @@ bool ConvertAudioFile(const std::wstring& inputPath,
                     progress(ratio);
                 }
             }
+        }
+        // 最后一个样本可能与流结束标志同次返回，必须先写入再结束。
+        if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
+            break;
         }
     }
 

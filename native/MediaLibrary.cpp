@@ -53,6 +53,7 @@ std::size_t MediaLibrary::TrackCount() const noexcept {
 }
 
 void MediaLibrary::Rescan() {
+    std::lock_guard<std::mutex> scanLock(scanMutex_);
     std::vector<AudioTrack> scanned;
     std::uint64_t id = 1;
     std::vector<std::wstring> folders;

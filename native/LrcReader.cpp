@@ -41,11 +41,19 @@ bool ReadFileBytes(const std::wstring& path, std::vector<char>& bytes) {
     if (bytes.empty()) {
         return true;
     }
-    DWORD read = 0;
-    if (!ReadFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)) {
-        return false;
+    std::size_t total = 0;
+    while (total < bytes.size()) {
+        DWORD read = 0;
+        if (!ReadFile(file.value, bytes.data() + total,
+            static_cast<DWORD>(bytes.size() - total), &read, nullptr)) {
+            return false;
+        }
+        if (read == 0) {
+            break;
+        }
+        total += read;
     }
-    bytes.resize(read);
+    bytes.resize(total);
     return true;
 }
 

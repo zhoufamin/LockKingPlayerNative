@@ -44,6 +44,7 @@ private:
     void DebounceLoop();
 
     mutable std::mutex mutex_;
+    std::mutex scanMutex_;
     std::vector<std::wstring> folders_;
     std::vector<AudioTrack> tracks_;
     bool autoUpdate_ = false;

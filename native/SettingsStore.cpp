@@ -41,6 +41,20 @@ std::wstring LocalAppDataPath() {
     return {};
 }
 
+bool IsStorePackage() {
+    // Windows 7 没有此 API，因此动态解析，避免影响普通安装版启动。
+    using GetCurrentPackageFullName = LONG(WINAPI*)(UINT32*, PWSTR);
+    const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    const auto getPackageFullName = kernel32 != nullptr ?
+        reinterpret_cast<GetCurrentPackageFullName>(GetProcAddress(
+            kernel32, "GetCurrentPackageFullName")) : nullptr;
+    if (getPackageFullName == nullptr) {
+        return false;
+    }
+    UINT32 length = 0;
+    return getPackageFullName(&length, nullptr) == ERROR_INSUFFICIENT_BUFFER;
+}
+
 bool SameText(const std::wstring& left, const std::wstring& right) {
     return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
@@ -160,7 +174,12 @@ SettingsStore::SettingsStore() {
 #ifdef LOCKKING_CORE_STATIC
     path_ = legacyPath;
 #else
-    // 安装版配置保存在外壳 EXE 所在目录；绿色版仍使用原配置目录。
+    // MSIX 安装目录只读，Store 版使用可写的应用数据目录。
+    if (IsStorePackage()) {
+        path_ = legacyPath;
+        return;
+    }
+    // 普通安装版配置保存在外壳 EXE 所在目录；绿色版仍使用原配置目录。
     wchar_t executablePath[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, executablePath, MAX_PATH);
     if (length > 0 && length < MAX_PATH) {
@@ -233,6 +252,7 @@ AppSettings SettingsStore::Load() const {
         settings.desktopLyrics.visible = ReadInt(path_, L"DesktopLyrics", L"Visible", 0) != 0;
         settings.desktopLyrics.x = ReadInt(path_, L"DesktopLyrics", L"X", 100);
         settings.desktopLyrics.y = ReadInt(path_, L"DesktopLyrics", L"Y", 100);
+        settings.desktopLyrics.width = std::max(80, ReadInt(path_, L"DesktopLyrics", L"Width", 320));
         settings.desktopLyrics.locked = ReadInt(path_, L"DesktopLyrics", L"Locked", 0) != 0;
         settings.desktopLyrics.fontSize = std::clamp(ReadInt(path_, L"DesktopLyrics", L"FontSize", 28), 12, 72);
         settings.desktopLyrics.color = static_cast<COLORREF>(ReadInt(path_, L"DesktopLyrics", L"Color",
@@ -413,6 +433,7 @@ void SettingsStore::Save(const AppSettings& settings) const {
         appendInt(L"Visible", settings.desktopLyrics.visible ? 1 : 0);
         appendInt(L"X", settings.desktopLyrics.x);
         appendInt(L"Y", settings.desktopLyrics.y);
+        appendInt(L"Width", settings.desktopLyrics.width);
         appendInt(L"Locked", settings.desktopLyrics.locked ? 1 : 0);
         appendInt(L"FontSize", settings.desktopLyrics.fontSize);
         appendInt(L"Color", static_cast<int>(settings.desktopLyrics.color));
@@ -452,19 +473,33 @@ void SettingsStore::Save(const AppSettings& settings) const {
             }
         }
 
-        // 先写临时文件再原子替换，避免中途失败把原配置截断。
-        const std::wstring tempPath = path_ + L".tmp";
+        // 先写当前调用方专有的临时文件再原子替换，避免多实例争用或中途失败截断原配置。
+        const std::wstring tempPath = path_ + L"." + std::to_wstring(GetCurrentProcessId()) +
+            L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
         HANDLE file = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
             FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE) {
             return;
         }
+        const auto writeAll = [&file](const void* data, DWORD size) {
+            const auto* bytes = static_cast<const unsigned char*>(data);
+            DWORD total = 0;
+            while (total < size) {
+                DWORD written = 0;
+                if (!WriteFile(file, bytes + total, size - total, &written, nullptr) || written == 0) {
+                    return false;
+                }
+                total += written;
+            }
+            return true;
+        };
         const unsigned char bom[] = { 0xff, 0xfe };
-        DWORD written = 0;
-        bool ok = WriteFile(file, bom, sizeof(bom), &written, nullptr) != 0 && written == sizeof(bom);
+        bool ok = writeAll(bom, sizeof(bom));
         if (ok && !text.empty()) {
-            ok = WriteFile(file, text.data(),
-                static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr) != 0;
+            ok = writeAll(text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)));
+        }
+        if (ok) {
+            ok = FlushFileBuffers(file) != 0;
         }
         CloseHandle(file);
         if (!ok) {

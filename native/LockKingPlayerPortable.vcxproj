@@ -29,9 +29,9 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <OutDir>$(MSBuildProjectDirectory)\..\build-native\portable\</OutDir>
+    <OutDir>$(MSBuildProjectDirectory)\..\publish-native\</OutDir>
     <IntDir>$(MSBuildProjectDirectory)\obj\portable\$(Platform)\$(Configuration)\</IntDir>
-    <TargetName>开锁哥17787860873</TargetName>
+    <TargetName>开锁哥17787860873_绿色版</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <ClCompile>

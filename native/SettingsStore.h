@@ -18,6 +18,7 @@ struct DesktopLyricsSettings {
     bool visible = false;
     int x = 100;
     int y = 100;
+    int width = 320;
     bool locked = false;
     int fontSize = 28;
     COLORREF color = RGB(255, 255, 255);
