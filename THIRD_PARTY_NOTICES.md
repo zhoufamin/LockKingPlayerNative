@@ -1,19 +1,19 @@
-# Third-party notices
+# 第三方组件声明
 
 ## stb_vorbis
 
-- Project: https://github.com/nothings/stb
-- Included file: `native/stb_vorbis.c`
-- Original author: Sean Barrett and the contributors listed in the source file.
-- License: dual-licensed under MIT and Public Domain (Unlicense).
+- 项目地址：https://github.com/nothings/stb
+- 包含文件：`native/stb_vorbis.c`
+- 原作者：Sean Barrett 及源文件中列出的贡献者。
+- 许可证：MIT 与 Public Domain（Unlicense）双许可。
 
-The complete license texts and contributor notices are preserved in `native/stb_vorbis.c`, including “ALTERNATIVE A - MIT License” and “ALTERNATIVE B - Public Domain” near the end of that file. No license notice has been removed.
+完整许可证文本和贡献者声明保留在 `native/stb_vorbis.c` 中，包括文件末尾的“ALTERNATIVE A - MIT License”和“ALTERNATIVE B - Public Domain”。未删除任何许可声明。
 
-## Inno Setup Simplified Chinese translation
+## Inno Setup 简体中文翻译
 
-- Source: https://github.com/jrsoftware/issrc/blob/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl
-- Included file: `installer/ChineseSimplified.isl`
-- Maintainer: Zhenghan Yang, as identified in the translation file.
-- Translation project: https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation
+- 来源：https://github.com/jrsoftware/issrc/blob/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl
+- 包含文件：`installer/ChineseSimplified.isl`
+- 维护者：Zhenghan Yang（以翻译文件中的标注为准）。
+- 翻译项目：https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation
 
-The original comments and attribution are preserved in the included translation file.
+包含的翻译文件中保留了原始注释和署名。

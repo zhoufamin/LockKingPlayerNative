@@ -14,6 +14,8 @@ namespace LrcReader {
 
 std::vector<LrcLine> LoadForTrack(const std::wstring& audioPath);
 int CurrentIndex(const std::vector<LrcLine>& lines, double position);
+// 音频文件对应的同名 LRC 歌词路径（不检查文件是否存在）。
+std::wstring LrcPathForTrack(const std::wstring& audioPath);
 
 } // namespace LrcReader
 } // namespace lockking

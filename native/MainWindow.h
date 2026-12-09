@@ -110,6 +110,8 @@ private:
     void ToggleFullscreenLyrics();
     void AutoFitLyricsPanel();
     void SyncLyricsWindows();
+    // 当前行的卡拉OK扫光进度（0~1）；未启用或没有时间标签时返回 -1。
+    double CurrentKaraokeProgress() const;
     void SyncFullscreenLyrics();
 
     AppSettings& MutableSettings() override;
@@ -122,6 +124,8 @@ private:
     void ApplyFullscreen() override;
     void ApplyLyricsFonts() override;
     void ApplyLyricsColors() override;
+    // 恢复全部默认设置，保留播放列表与媒体库目录。
+    void ApplyAllDefaults() override;
     // 统一应用三种歌词的字号与颜色（含三色渐变），供各 Apply* 方法复用。
     void ApplyLyricAppearance();
     void SaveSettingsNow() override;
@@ -134,6 +138,12 @@ private:
     void PlayNext();
     void PlayPrevious();
     void StopPlayback(const std::wstring& status = L"播放已停止");
+    // 播放声音淡入淡出。
+    enum class PendingFadeAction { None, Pause, Stop };
+    void BeginFadeIn();
+    bool BeginFadeOut(PendingFadeAction action);
+    void UpdateFade();
+    void ApplyAudioVolume();
     void HandleMediaEvents();
     void HandlePlaybackEnded();
     void HandlePlaybackError(const std::wstring& error);
@@ -148,6 +158,7 @@ private:
     void SortByName();
     void SortByPath();
     std::vector<std::uint64_t> SelectedIds() const;
+    void SelectAllPlaylist();
     void ShowPlaylistMenu(POINT screenPoint);
     void ShowConvertDialog();
     void UpdatePlaylistTooltip(int item);
@@ -156,6 +167,16 @@ private:
     void ExecutePlaylistCommand(int command);
     void OnPlaylistSearchChanged();
     void RemoveMissingEntries();
+    void RemoveDuplicateEntries();
+    // 歌词窗口内嵌编辑：在歌词面板中打开/保存/取消编辑当前歌曲的 LRC。
+    void ToggleLyricsEditor();
+    void SaveLyricsEditor();
+    void CloseLyricsEditor(bool save);
+    // 歌词编辑器工具栏：返回 / 保存 / 插入时间标签 / 快退 / 播放暂停 / 快进。
+    std::array<RECT, 6> LyricsEditorButtonRects() const;
+    void InsertLyricsTimeTag();
+    void SeekBySeconds(double delta);
+    static LRESULT CALLBACK LyricsEditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 
     void UpdateSeekPreview();
     void CommitSeek();
@@ -288,6 +309,17 @@ private:
     bool firstRun_ = false;
     bool settingsSavedOnClose_ = false;
     bool updatePromptShown_ = false;
+
+    // 淡入淡出：fadeGain_ 为音量倍率，方向 1 淡入 / -1 淡出 / 0 无。
+    float fadeGain_ = 1.0f;
+    int fadeDirection_ = 0;
+    double fadeElapsed_ = 0.0;
+    PendingFadeAction pendingFadeAction_ = PendingFadeAction::None;
+    std::wstring pendingFadeStatus_;
+
+    // 歌词窗口内嵌编辑器。
+    HWND lyricsEditor_ = nullptr;
+    std::wstring lyricsEditorPath_;
 };
 
 } // namespace lockking

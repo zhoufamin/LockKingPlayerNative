@@ -151,14 +151,6 @@ bool DecodeGb18030(const char* data, std::size_t size, std::wstring& text) {
         text.data(), count) == count;
 }
 
-std::wstring LrcPathForTrack(const std::wstring& audioPath) {
-    const std::size_t separator = audioPath.find_last_of(L"\\/");
-    const std::size_t dot = audioPath.find_last_of(L'.');
-    const std::size_t extension = dot == std::wstring::npos ||
-        (separator != std::wstring::npos && dot < separator + 1) ? audioPath.size() : dot;
-    return audioPath.substr(0, extension) + L".lrc";
-}
-
 bool IsDigit(wchar_t character) {
     return character >= L'0' && character <= L'9';
 }
@@ -297,6 +289,14 @@ std::wstring Trim(std::wstring value) {
 }
 
 } // namespace
+
+std::wstring LrcPathForTrack(const std::wstring& audioPath) {
+    const std::size_t separator = audioPath.find_last_of(L"\\/");
+    const std::size_t dot = audioPath.find_last_of(L'.');
+    const std::size_t extension = dot == std::wstring::npos ||
+        (separator != std::wstring::npos && dot < separator + 1) ? audioPath.size() : dot;
+    return audioPath.substr(0, extension) + L".lrc";
+}
 
 std::vector<LrcLine> LoadForTrack(const std::wstring& audioPath) {
     try {

@@ -40,10 +40,93 @@ constexpr COLORREF kSettingsMuted = RGB(157, 181, 199);
 constexpr COLORREF kSettingsBorder = RGB(52, 88, 113);
 constexpr COLORREF kSettingsSelected = RGB(30, 113, 178);
 
+// 每个颜色按钮下方三个色块：分别显示起点、中间、终点颜色，点击直接选色。
+struct LyricsColorEntry {
+    int id;
+    int category; // 0 面板、1 桌面、2 全屏
+    int slot;     // 0 起点、1 中间、2 终点
+};
+
+const LyricsColorEntry kLyricsColorEntries[] = {
+    { IDC_LRC_SWATCH_PANEL1, 0, 0 },
+    { IDC_LRC_SWATCH_PANEL2, 0, 1 },
+    { IDC_LRC_SWATCH_PANEL3, 0, 2 },
+    { IDC_LRC_SWATCH_DESKTOP1, 1, 0 },
+    { IDC_LRC_SWATCH_DESKTOP2, 1, 1 },
+    { IDC_LRC_SWATCH_DESKTOP3, 1, 2 },
+    { IDC_LRC_SWATCH_FULL1, 2, 0 },
+    { IDC_LRC_SWATCH_FULL2, 2, 1 },
+    { IDC_LRC_SWATCH_FULL3, 2, 2 },
+};
+
+const LyricsColorEntry* FindColorEntry(int id) {
+    for (const LyricsColorEntry& entry : kLyricsColorEntries) {
+        if (entry.id == id) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+COLORREF ColorOfEntry(const AppSettings& s, const LyricsColorEntry& entry) {
+    if (entry.category == 1) {
+        return entry.slot == 0 ? s.desktopLyrics.color :
+            entry.slot == 1 ? s.desktopLyrics.color2 : s.desktopLyrics.color3;
+    }
+    if (entry.category == 2) {
+        return entry.slot == 0 ? s.fullscreenLyricsColor :
+            entry.slot == 1 ? s.fullscreenLyricsColor2 : s.fullscreenLyricsColor3;
+    }
+    return entry.slot == 0 ? s.lyricsColor :
+        entry.slot == 1 ? s.lyricsColor2 : s.lyricsColor3;
+}
+
+void SetColorOfEntry(AppSettings& s, const LyricsColorEntry& entry, COLORREF color) {
+    if (entry.category == 1) {
+        if (entry.slot == 0) {
+            s.desktopLyrics.color = color;
+        } else if (entry.slot == 1) {
+            s.desktopLyrics.color2 = color;
+        } else {
+            s.desktopLyrics.color3 = color;
+        }
+        return;
+    }
+    if (entry.category == 2) {
+        if (entry.slot == 0) {
+            s.fullscreenLyricsColor = color;
+        } else if (entry.slot == 1) {
+            s.fullscreenLyricsColor2 = color;
+        } else {
+            s.fullscreenLyricsColor3 = color;
+        }
+        return;
+    }
+    if (entry.slot == 0) {
+        s.lyricsColor = color;
+    } else if (entry.slot == 1) {
+        s.lyricsColor2 = color;
+    } else {
+        s.lyricsColor3 = color;
+    }
+}
+
+void InvalidateColorSwatches(HWND dialog) {
+    for (const LyricsColorEntry& entry : kLyricsColorEntries) {
+        HWND swatch = GetDlgItem(dialog, entry.id);
+        if (swatch != nullptr) {
+            InvalidateRect(swatch, nullptr, TRUE);
+        }
+    }
+}
+
 const int kSettingsButtonIds[] = {
     IDC_ML_ADD, IDC_ML_REMOVE, IDC_ML_ADD_TO_PLAYLIST,
     IDC_LRC_COLOR, IDC_LRC_DESKTOP_COLOR, IDC_LRC_FULL_COLOR,
-    IDC_TOOL_CONVERT, IDC_TOOL_ASSOCIATE, IDOK,
+    IDC_LRC_SWATCH_PANEL1, IDC_LRC_SWATCH_PANEL2, IDC_LRC_SWATCH_PANEL3,
+    IDC_LRC_SWATCH_DESKTOP1, IDC_LRC_SWATCH_DESKTOP2, IDC_LRC_SWATCH_DESKTOP3,
+    IDC_LRC_SWATCH_FULL1, IDC_LRC_SWATCH_FULL2, IDC_LRC_SWATCH_FULL3,
+    IDC_TOOL_CONVERT, IDC_TOOL_ASSOCIATE, IDC_SETTINGS_DEFAULTS, IDOK,
 };
 
 bool IsSettingsButton(int id) {
@@ -57,6 +140,8 @@ bool IsSettingsButton(int id) {
 
 const int kSettingsCheckboxIds[] = {
     IDC_ML_AUTO_UPDATE, IDC_LRC_DESKTOP, IDC_LRC_LOCK, IDC_LRC_AUTOFIT, IDC_LRC_FULLSCREEN,
+    IDC_LRC_SINGLE_LINE, IDC_LRC_KARAOKE,
+    IDC_PLAY_FADE, IDC_PLAY_AUTOPLAY,
 };
 
 bool IsSettingsCheckbox(int id) {
@@ -78,10 +163,18 @@ const int kLyricsPageIds[] = {
     IDC_LRC_DESKTOP_FONT_LABEL, IDC_LRC_FONTSIZE, IDC_LRC_FONTSIZE_VAL,
     IDC_LRC_FULL_FONT_LABEL, IDC_LRC_FULL_FONTSIZE, IDC_LRC_FULL_FONTSIZE_VAL,
     IDC_LRC_COLOR, IDC_LRC_DESKTOP_COLOR, IDC_LRC_FULL_COLOR,
-    IDC_LRC_AUTOFIT, IDC_LRC_FULLSCREEN, IDC_LRC_HINT,
+    IDC_LRC_SWATCH_PANEL1, IDC_LRC_SWATCH_PANEL2, IDC_LRC_SWATCH_PANEL3,
+    IDC_LRC_SWATCH_DESKTOP1, IDC_LRC_SWATCH_DESKTOP2, IDC_LRC_SWATCH_DESKTOP3,
+    IDC_LRC_SWATCH_FULL1, IDC_LRC_SWATCH_FULL2, IDC_LRC_SWATCH_FULL3,
+    IDC_LRC_AUTOFIT, IDC_LRC_FULLSCREEN,
+    IDC_LRC_SINGLE_LINE, IDC_LRC_KARAOKE,
+    IDC_LRC_LINE_SPACING, IDC_LRC_LINE_SPACING_VAL, IDC_LRC_LINE_SPACING_LABEL,
+    IDC_LRC_PADDING_X, IDC_LRC_PADDING_X_VAL, IDC_LRC_PADDING_X_LABEL,
 };
 const int kShortcutPageIds[] = { IDC_SHORTCUT_INFO };
-const int kToolPageIds[] = { IDC_TOOL_CONVERT, IDC_TOOL_ASSOCIATE, IDC_TOOL_HINT };
+const int kToolPageIds[] = { IDC_TOOL_CONVERT, IDC_TOOL_ASSOCIATE, IDC_PLAY_FADE,
+    IDC_PLAY_FADE_DURATION_LABEL, IDC_PLAY_FADE_DURATION, IDC_PLAY_FADE_DURATION_VAL,
+    IDC_PLAY_AUTOPLAY, IDC_TOOL_HINT };
 const int kAboutPageIds[] = { IDC_ABOUT_ICON, IDC_ABOUT_TITLE, IDC_ABOUT_META1,
     IDC_ABOUT_META2, IDC_ABOUT_AUTHOR, IDC_ABOUT_META3, IDC_ABOUT_META4,
     IDC_ABOUT_SEPARATOR, IDC_ABOUT_BRIEF, IDC_ABOUT_INFO };
@@ -178,7 +271,7 @@ void FitDialogToPixels(HWND dialog, int targetWidth, int targetHeight) {
         SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-std::wstring PickFolder(HWND owner) {
+std::wstring PickFolder(HWND owner, const wchar_t* title = L"选择媒体库目录") {
     std::wstring result;
     IFileOpenDialog* dialog = nullptr;
     HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
@@ -189,7 +282,7 @@ std::wstring PickFolder(HWND owner) {
     DWORD options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dialog->SetTitle(L"选择媒体库目录");
+    dialog->SetTitle(title);
     if (SUCCEEDED(dialog->Show(owner))) {
         IShellItem* item = nullptr;
         if (SUCCEEDED(dialog->GetResult(&item)) && item != nullptr) {
@@ -217,53 +310,6 @@ bool PickColor(HWND owner, COLORREF& inOut) {
         return true;
     }
     return false;
-}
-
-// 颜色按钮弹出菜单：选择要修改三色渐变中的哪一个色标。0 表示取消。
-int PickGradientSlot(HWND dialog, int buttonId) {
-    HMENU menu = CreatePopupMenu();
-    if (menu == nullptr) {
-        return 0;
-    }
-    AppendMenuW(menu, MF_STRING, 1, L"起点颜色（文字左侧）");
-    AppendMenuW(menu, MF_STRING, 2, L"中间颜色");
-    AppendMenuW(menu, MF_STRING, 3, L"终点颜色（文字右侧）");
-    RECT rect{};
-    HWND button = GetDlgItem(dialog, buttonId);
-    if (button != nullptr) {
-        GetWindowRect(button, &rect);
-    } else {
-        POINT point{};
-        GetCursorPos(&point);
-        rect.left = point.x;
-        rect.bottom = point.y;
-    }
-    SetForegroundWindow(dialog);
-    const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY,
-        rect.left, rect.bottom, 0, dialog, nullptr);
-    DestroyMenu(menu);
-    return command;
-}
-
-// 三个歌词颜色按钮共用：选色标 → 选颜色 → 应用并保存。
-void EditLyricGradientColor(HWND dialog, SettingsHost* host, int buttonId,
-    COLORREF* c1, COLORREF* c2, COLORREF* c3, bool desktop) {
-    const int slot = PickGradientSlot(dialog, buttonId);
-    if (slot == 0) {
-        return;
-    }
-    COLORREF* target = slot == 1 ? c1 : slot == 2 ? c2 : c3;
-    COLORREF color = *target;
-    if (!PickColor(dialog, color)) {
-        return;
-    }
-    *target = color;
-    if (desktop) {
-        host->ApplyDesktopLyrics();
-    } else {
-        host->ApplyLyricsColors();
-    }
-    host->SaveSettingsNow();
 }
 
 // 三个字号滑杆共用：读取位置、写回设置、更新数值并应用；不是该滑杆时返回 false。
@@ -345,12 +391,47 @@ void InitLyricsPage(HWND dialog) {
     }
     SetDlgItemTextW(dialog, IDC_LRC_FULL_FONTSIZE_VAL,
         (std::to_wstring(s.fullscreenLyricsFontSize) + L" 号").c_str());
+    CheckDlgButton(dialog, IDC_LRC_SINGLE_LINE, s.lyricsSingleLine ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(dialog, IDC_LRC_KARAOKE, s.lyricsKaraoke ? BST_CHECKED : BST_UNCHECKED);
+    HWND spacingTrack = GetDlgItem(dialog, IDC_LRC_LINE_SPACING);
+    if (spacingTrack != nullptr) {
+        SendMessageW(spacingTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 16));
+        SendMessageW(spacingTrack, TBM_SETPOS, TRUE, s.lyricsLineSpacing);
+    }
+    SetDlgItemTextW(dialog, IDC_LRC_LINE_SPACING_VAL,
+        (std::to_wstring(s.lyricsLineSpacing) + L" 像素").c_str());
+    HWND paddingTrack = GetDlgItem(dialog, IDC_LRC_PADDING_X);
+    if (paddingTrack != nullptr) {
+        SendMessageW(paddingTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 300));
+        SendMessageW(paddingTrack, TBM_SETTICFREQ, 50, 0);
+        SendMessageW(paddingTrack, TBM_SETPOS, TRUE, s.lyricsPaddingX);
+    }
+    SetDlgItemTextW(dialog, IDC_LRC_PADDING_X_VAL,
+        (std::to_wstring(s.lyricsPaddingX) + L" 像素").c_str());
 }
 
 // 全屏歌词与桌面歌词互斥：应用后同步两个复选框为真实状态。
 void SyncLyricsChecks(HWND dialog, const AppSettings& s) {
     CheckDlgButton(dialog, IDC_LRC_DESKTOP, s.desktopLyrics.visible ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(dialog, IDC_LRC_FULLSCREEN, s.lyricsFullscreen ? BST_CHECKED : BST_UNCHECKED);
+}
+
+void InitToolPage(HWND dialog) {
+    SettingsHost* host = Host(dialog);
+    if (host == nullptr) {
+        return;
+    }
+    const AppSettings& s = host->Settings();
+    CheckDlgButton(dialog, IDC_PLAY_FADE, s.fadeEnabled ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(dialog, IDC_PLAY_AUTOPLAY, s.autoPlayOnStartup ? BST_CHECKED : BST_UNCHECKED);
+    HWND track = GetDlgItem(dialog, IDC_PLAY_FADE_DURATION);
+    if (track != nullptr) {
+        SendMessageW(track, TBM_SETRANGE, TRUE, MAKELPARAM(0, 2000));
+        SendMessageW(track, TBM_SETTICFREQ, 200, 0);
+        SendMessageW(track, TBM_SETPOS, TRUE, s.fadeDurationMs);
+    }
+    SetDlgItemTextW(dialog, IDC_PLAY_FADE_DURATION_VAL,
+        (std::to_wstring(s.fadeDurationMs) + L" 毫秒").c_str());
 }
 
 // 拖动窗口时吸附对齐到播放器的主窗口与各面板窗口边缘。
@@ -370,7 +451,9 @@ void InitShortcutPage(HWND dialog) {
         L"F10   桌面歌词\r\n"
         L"F11   全屏歌词\r\n"
         L"F12   设置\r\n\r\n"
-        L"提示：播放器窗口和设置窗口内均可使用。";
+        L"列表快捷键\r\n\r\n"
+        L"Ctrl+A   全选播放列表\r\n\r\n"
+        L"提示：F1~F12 在播放器窗口和设置窗口内均可使用，全选在播放列表内使用。";
     SetDlgItemTextW(dialog, IDC_SHORTCUT_INFO, text.c_str());
 }
 
@@ -379,7 +462,7 @@ void InitAboutPage(HWND dialog) {
     SetDlgItemTextW(dialog, IDC_ABOUT_META1, L"作者：");
     SetDlgItemTextW(dialog, IDC_ABOUT_AUTHOR, L"周师");
     SetDlgItemTextW(dialog, IDC_ABOUT_META2, L"版权所有：周师开锁服务部");
-    SetDlgItemTextW(dialog, IDC_ABOUT_META3, L"版本：1.0.1.0");
+    SetDlgItemTextW(dialog, IDC_ABOUT_META3, L"版本：1.0.2.0");
     SetDlgItemTextW(dialog, IDC_ABOUT_META4, L"日期：2026-12-05");
     const std::wstring intro =
         L"开锁哥17787860873 是一款轻巧的 Windows 音乐播放器，\r\n"
@@ -779,6 +862,30 @@ void DrawSettingsButton(HWND dialog, const DRAWITEMSTRUCT& item) {
     const COLORREF area = IsContentControl(dialog, item.hwndItem) ? kSettingsPanel : kSettingsChrome;
     FillSolid(item.hDC, item.rcItem, area);
 
+    // 颜色色块：显示该歌词起点 / 中间 / 终点的当前颜色。
+    const LyricsColorEntry* colorEntry = FindColorEntry(static_cast<int>(item.CtlID));
+    if (colorEntry != nullptr) {
+        COLORREF color = kSettingsAccent;
+        SettingsHost* host = Host(dialog);
+        if (host != nullptr) {
+            color = ColorOfEntry(host->Settings(), *colorEntry);
+        }
+        RECT swatch = item.rcItem;
+        InflateRect(&swatch, -1, -1);
+        const HBRUSH swatchBrush = CreateSolidBrush(color);
+        FillRect(item.hDC, &swatch, swatchBrush);
+        DeleteObject(swatchBrush);
+        const HPEN swatchPen = CreatePen(PS_SOLID, 1,
+            hovered ? kSettingsAccent : kSettingsBorder);
+        const HGDIOBJ oldSwatchPen = SelectObject(item.hDC, swatchPen);
+        const HGDIOBJ oldSwatchBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
+        Rectangle(item.hDC, swatch.left, swatch.top, swatch.right, swatch.bottom);
+        SelectObject(item.hDC, oldSwatchBrush);
+        SelectObject(item.hDC, oldSwatchPen);
+        DeleteObject(swatchPen);
+        return;
+    }
+
     COLORREF fill = primary ? RGB(26, 95, 208) : kSettingsPanel;
     if (disabled) {
         fill = RGB(18, 43, 60);
@@ -910,6 +1017,7 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             reinterpret_cast<WPARAM>(briefFont), TRUE);
         InitMediaPage(dialog);
         InitLyricsPage(dialog);
+        InitToolPage(dialog);
         InitShortcutPage(dialog);
         InitAboutPage(dialog);
         InitFeaturesPage(dialog);
@@ -944,7 +1052,7 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             SendMessageW(linkTip, TTM_SETMAXTIPWIDTH, 0, 400);
             SetPropW(dialog, LinkTooltipProperty, linkTip);
         }
-        FitDialogToPixels(dialog, 660, 560);
+        FitDialogToPixels(dialog, 660, 528);
         return TRUE;
     }
     case WM_MEASUREITEM: {
@@ -1107,6 +1215,22 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             break;
         }
         AppSettings& s = host->MutableSettings();
+        // 点击色块：直接为对应歌词的起点 / 中间 / 终点颜色选色。
+        const LyricsColorEntry* colorEntry = FindColorEntry(static_cast<int>(id));
+        if (colorEntry != nullptr && code == BN_CLICKED) {
+            COLORREF color = ColorOfEntry(s, *colorEntry);
+            if (PickColor(dialog, color)) {
+                SetColorOfEntry(s, *colorEntry, color);
+                if (colorEntry->category == 1) {
+                    host->ApplyDesktopLyrics();
+                } else {
+                    host->ApplyLyricsColors();
+                }
+                host->SaveSettingsNow();
+                InvalidateColorSwatches(dialog);
+            }
+            return TRUE;
+        }
         switch (id) {
         case IDC_ML_ADD: {
             std::wstring folder = PickFolder(dialog);
@@ -1162,16 +1286,9 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             host->SaveSettingsNow();
             return TRUE;
         case IDC_LRC_COLOR:
-            EditLyricGradientColor(dialog, host, IDC_LRC_COLOR,
-                &s.lyricsColor, &s.lyricsColor2, &s.lyricsColor3, false);
-            return TRUE;
         case IDC_LRC_DESKTOP_COLOR:
-            EditLyricGradientColor(dialog, host, IDC_LRC_DESKTOP_COLOR,
-                &s.desktopLyrics.color, &s.desktopLyrics.color2, &s.desktopLyrics.color3, true);
-            return TRUE;
         case IDC_LRC_FULL_COLOR:
-            EditLyricGradientColor(dialog, host, IDC_LRC_FULL_COLOR,
-                &s.fullscreenLyricsColor, &s.fullscreenLyricsColor2, &s.fullscreenLyricsColor3, false);
+            // 颜色按钮仅作标题，具体颜色在下方起点 / 中间 / 终点色块中点击设置。
             return TRUE;
         case IDC_LRC_AUTOFIT:
             s.lyricsAutoFit = IsDlgButtonChecked(dialog, IDC_LRC_AUTOFIT) == BST_CHECKED;
@@ -1184,12 +1301,42 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             SyncLyricsChecks(dialog, s);
             host->SaveSettingsNow();
             return TRUE;
+        case IDC_LRC_SINGLE_LINE:
+            s.lyricsSingleLine = IsDlgButtonChecked(dialog, IDC_LRC_SINGLE_LINE) == BST_CHECKED;
+            host->ApplyLyricsFonts();
+            host->SaveSettingsNow();
+            return TRUE;
+        case IDC_LRC_KARAOKE:
+            s.lyricsKaraoke = IsDlgButtonChecked(dialog, IDC_LRC_KARAOKE) == BST_CHECKED;
+            host->ApplyLyricsFonts();
+            host->SaveSettingsNow();
+            return TRUE;
         case IDC_TOOL_CONVERT:
             host->OpenConvertDialog();
             return TRUE;
         case IDC_TOOL_ASSOCIATE:
             host->OpenFileAssociation();
             return TRUE;
+        case IDC_PLAY_FADE:
+            s.fadeEnabled = IsDlgButtonChecked(dialog, IDC_PLAY_FADE) == BST_CHECKED;
+            host->SaveSettingsNow();
+            return TRUE;
+        case IDC_PLAY_AUTOPLAY:
+            s.autoPlayOnStartup = IsDlgButtonChecked(dialog, IDC_PLAY_AUTOPLAY) == BST_CHECKED;
+            host->SaveSettingsNow();
+            return TRUE;
+        case IDC_SETTINGS_DEFAULTS: {
+            const int answer = MessageBoxW(dialog,
+                L"确定要将全部设置恢复为默认值吗？\n将保留播放列表和媒体库，歌词样式与窗口布局会恢复默认。",
+                L"全部设置默认值", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+            if (answer == IDYES) {
+                if (SettingsHost* defaultsHost = Host(dialog)) {
+                    defaultsHost->ApplyAllDefaults();
+                }
+                DestroyWindow(dialog);
+            }
+            return TRUE;
+        }
         case IDOK:
         case IDCANCEL:
             host->SaveSettingsNow();
@@ -1240,7 +1387,6 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             control == GetDlgItem(dialog, IDC_ABOUT_AUTHOR)) {
             SetTextColor(dc, kSettingsAccent);
         } else if (control == GetDlgItem(dialog, IDC_ML_HINT) ||
-            control == GetDlgItem(dialog, IDC_LRC_HINT) ||
             control == GetDlgItem(dialog, IDC_TOOL_HINT)) {
             SetTextColor(dc, kSettingsMuted);
         } else {
@@ -1303,6 +1449,35 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             12, 28, &settings.panelLyricsFontSize, false);
         HandleLyricSizeScroll(dialog, host, wParam, source, IDC_LRC_FULL_FONTSIZE, IDC_LRC_FULL_FONTSIZE_VAL,
             12, 48, &settings.fullscreenLyricsFontSize, false);
+        HWND spacingTrack = GetDlgItem(dialog, IDC_LRC_LINE_SPACING);
+        if (spacingTrack != nullptr && source == spacingTrack) {
+            const int pos = std::clamp(static_cast<int>(SendMessageW(spacingTrack, TBM_GETPOS, 0, 0)), 0, 16);
+            settings.lyricsLineSpacing = pos;
+            SetDlgItemTextW(dialog, IDC_LRC_LINE_SPACING_VAL, (std::to_wstring(pos) + L" 像素").c_str());
+            host->ApplyLyricsFonts();
+            if (LOWORD(wParam) != TB_THUMBTRACK) {
+                host->SaveSettingsNow();
+            }
+        }
+        HWND paddingTrack = GetDlgItem(dialog, IDC_LRC_PADDING_X);
+        if (paddingTrack != nullptr && source == paddingTrack) {
+            const int pos = std::clamp(static_cast<int>(SendMessageW(paddingTrack, TBM_GETPOS, 0, 0)), 0, 300);
+            settings.lyricsPaddingX = pos;
+            SetDlgItemTextW(dialog, IDC_LRC_PADDING_X_VAL, (std::to_wstring(pos) + L" 像素").c_str());
+            host->ApplyLyricsFonts();
+            if (LOWORD(wParam) != TB_THUMBTRACK) {
+                host->SaveSettingsNow();
+            }
+        }
+        HWND fadeTrack = GetDlgItem(dialog, IDC_PLAY_FADE_DURATION);
+        if (fadeTrack != nullptr && source == fadeTrack) {
+            const int pos = std::clamp(static_cast<int>(SendMessageW(fadeTrack, TBM_GETPOS, 0, 0)), 0, 2000);
+            settings.fadeDurationMs = pos;
+            SetDlgItemTextW(dialog, IDC_PLAY_FADE_DURATION_VAL, (std::to_wstring(pos) + L" 毫秒").c_str());
+            if (LOWORD(wParam) != TB_THUMBTRACK) {
+                host->SaveSettingsNow();
+            }
+        }
         return TRUE;
     }
     case WM_DESTROY: {

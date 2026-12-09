@@ -1,6 +1,6 @@
 #define MyAppName "开锁哥17787860873"
-#define MyAppVersion "1.0.1.0"
-#define MyAppPublisher "周师开锁服务部"
+#define MyAppVersion "1.0.2.0"
+#define MyAppPublisher "周师"
 #define MyAppURL "https://www.zsfks.top/"
 #define MyAppExeName "开锁哥17787860873.exe"
 
@@ -21,7 +21,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=License.zh-CN.txt
 ShowLanguageDialog=no
 OutputDir=..\publish-native
-OutputBaseFilename=LockKingPlayerSetup_1.0.1.0_x86
+OutputBaseFilename=LockKingPlayerSetup_1.0.2.0_x86
 SetupIconFile=..\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
@@ -35,7 +35,7 @@ VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
-VersionInfoCopyright=Copyright (c) 2026 周师开锁服务部
+VersionInfoCopyright=Copyright (c) 2026 周师
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -62,7 +62,7 @@ UninstallUnsupportedVer=此卸载程序无法识别卸载记录文件“%1”的
 WizardUninstalling=卸载状态
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务："; Flags: unchecked
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务："
 
 [Files]
 Source: "..\build-native\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -73,6 +73,7 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
+Type: files; Name: "{app}\defaults.ini"
 Type: files; Name: "{group}\{#MyAppName}.lnk"
 Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"
 
@@ -82,4 +83,4 @@ Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\开锁哥"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent

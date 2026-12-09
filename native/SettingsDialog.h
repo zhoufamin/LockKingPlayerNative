@@ -27,6 +27,8 @@ public:
     // “工具”页动作：打开格式转换对话框 / 关联音视频文件。
     virtual void OpenConvertDialog() {}
     virtual void OpenFileAssociation() {}
+    // 恢复全部默认设置，保留播放列表与媒体库目录。
+    virtual void ApplyAllDefaults() {}
     // 设置窗口打开/关闭时通知宿主，便于后台刷新时回写文件数等状态。
     virtual void SetSettingsDialog(HWND dialog) = 0;
 };

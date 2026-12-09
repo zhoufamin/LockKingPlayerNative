@@ -199,90 +199,118 @@ SettingsStore::SettingsStore() {
 }
 
 AppSettings SettingsStore::Load() const {
+    if (GetFileAttributesW(path_.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return AppSettings{};
+    }
+    return LoadFrom(path_);
+}
+
+AppSettings SettingsStore::LoadDefaults() const {
+    return AppSettings{};
+}
+
+AppSettings SettingsStore::LoadFrom(const std::wstring& filePath) const {
     try {
         AppSettings settings;
-        settings.volume = std::clamp(ReadInt(path_, PlayerSection, L"Volume", settings.volume), 0, 100);
-        settings.isMuted = ReadInt(path_, PlayerSection, L"IsMuted", 0) != 0;
-        const int mode = ReadInt(path_, PlayerSection, L"PlaybackMode",
+        settings.volume = std::clamp(ReadInt(filePath, PlayerSection, L"Volume", settings.volume), 0, 100);
+        settings.isMuted = ReadInt(filePath, PlayerSection, L"IsMuted", 0) != 0;
+        settings.fadeEnabled = ReadInt(filePath, PlayerSection, L"FadeEnabled", 0) != 0;
+        // 新版本使用毫秒；旧配置的 FadeSeconds（1~10 秒）自动换算。
+        const int legacyFadeSeconds = ReadInt(filePath, PlayerSection, L"FadeSeconds", -1);
+        const int fadeDefault = legacyFadeSeconds >= 0 ? legacyFadeSeconds * 1000 : 1000;
+        settings.fadeDurationMs = std::clamp(
+            ReadInt(filePath, PlayerSection, L"FadeMilliseconds", fadeDefault), 0, 2000);
+        settings.autoPlayOnStartup =
+            ReadInt(filePath, PlayerSection, L"AutoPlayOnStartup", 0) != 0;
+        const int mode = ReadInt(filePath, PlayerSection, L"PlaybackMode",
             static_cast<int>(PlaybackMode::RepeatAll));
         settings.playbackMode = mode >= static_cast<int>(PlaybackMode::Sequential) &&
             mode <= static_cast<int>(PlaybackMode::Shuffle) ? static_cast<PlaybackMode>(mode) :
             PlaybackMode::RepeatAll;
-        settings.windowX = ReadOptionalInt(path_, PlayerSection, L"WindowX");
-        settings.windowY = ReadOptionalInt(path_, PlayerSection, L"WindowY");
-        const bool useCompactDefaults = ReadInt(path_, PlayerSection, L"CompactLayout", 0) < 2;
+        settings.windowX = ReadOptionalInt(filePath, PlayerSection, L"WindowX");
+        settings.windowY = ReadOptionalInt(filePath, PlayerSection, L"WindowY");
+        const bool useCompactDefaults = ReadInt(filePath, PlayerSection, L"CompactLayout", 0) < 2;
         settings.windowWidth = useCompactDefaults ? 270 :
-            std::clamp(ReadInt(path_, PlayerSection, L"WindowWidth", 270), 270, 3840);
+            std::clamp(ReadInt(filePath, PlayerSection, L"WindowWidth", 270), 270, 3840);
         settings.windowHeight = useCompactDefaults ? 168 :
-            std::clamp(ReadInt(path_, PlayerSection, L"WindowHeight", 168), 168, 2160);
-        settings.miniMode = ReadInt(path_, PlayerSection, L"MiniMode", 0) != 0;
-        settings.miniWindowX = ReadOptionalInt(path_, PlayerSection, L"MiniWindowX");
-        settings.miniWindowY = ReadOptionalInt(path_, PlayerSection, L"MiniWindowY");
-        settings.miniLyricsWidth = std::clamp(ReadInt(path_, PlayerSection, L"MiniLyricsWidth", 200), 200, 7680);
-        settings.miniLyricsWindow = ReadWindowBounds(path_, L"MiniLyricsWindow", 200, 25);
+            std::clamp(ReadInt(filePath, PlayerSection, L"WindowHeight", 168), 168, 2160);
+        settings.miniMode = ReadInt(filePath, PlayerSection, L"MiniMode", 0) != 0;
+        settings.miniWindowX = ReadOptionalInt(filePath, PlayerSection, L"MiniWindowX");
+        settings.miniWindowY = ReadOptionalInt(filePath, PlayerSection, L"MiniWindowY");
+        settings.miniLyricsWidth = std::clamp(ReadInt(filePath, PlayerSection, L"MiniLyricsWidth", 200), 200, 7680);
+        settings.miniLyricsWindow = ReadWindowBounds(filePath, L"MiniLyricsWindow", 200, 25);
         if (settings.miniLyricsWindow) {
             settings.miniLyricsWidth = settings.miniLyricsWindow->width;
         }
-        settings.lyricsWindow = ReadWindowBounds(path_, L"LyricsWindow");
-        settings.playlistWindow = ReadWindowBounds(path_, L"PlaylistWindow");
-        settings.equalizerWindow = ReadWindowBounds(path_, L"EqualizerWindow");
-        settings.alwaysOnTop = ReadInt(path_, PlayerSection, L"AlwaysOnTop", 0) != 0;
-        settings.equalizerEnabled = ReadInt(path_, PlayerSection, L"EqEnabled", 0) != 0;
-        settings.trackInfoPopup = ReadInt(path_, PlayerSection, L"TrackInfoPopup", 1) != 0;
+        settings.lyricsWindow = ReadWindowBounds(filePath, L"LyricsWindow");
+        settings.playlistWindow = ReadWindowBounds(filePath, L"PlaylistWindow");
+        settings.equalizerWindow = ReadWindowBounds(filePath, L"EqualizerWindow");
+        settings.alwaysOnTop = ReadInt(filePath, PlayerSection, L"AlwaysOnTop", 0) != 0;
+        settings.equalizerEnabled = ReadInt(filePath, PlayerSection, L"EqEnabled", 0) != 0;
+        settings.trackInfoPopup = ReadInt(filePath, PlayerSection, L"TrackInfoPopup", 1) != 0;
         for (std::size_t index = 0; index < settings.equalizerGains.size(); ++index) {
             const std::wstring key = L"EqGain" + std::to_wstring(index);
-            settings.equalizerGains[index] = ParseGain(ReadString(path_, PlayerSection, key.c_str(), L"0"));
+            settings.equalizerGains[index] = ParseGain(ReadString(filePath, PlayerSection, key.c_str(), L"0"));
         }
 
         // 旧版本默认关闭自动更新；升级后首次加载强制开启一次，之后尊重用户勾选。
         const bool mediaAutoUpdateMigrated =
-            ReadInt(path_, L"MediaLibrary", L"AutoUpdateDefaultOn", 0) != 0;
+            ReadInt(filePath, L"MediaLibrary", L"AutoUpdateDefaultOn", 0) != 0;
         settings.mediaLibraryAutoUpdate = mediaAutoUpdateMigrated
-            ? ReadInt(path_, L"MediaLibrary", L"AutoUpdate", 1) != 0
+            ? ReadInt(filePath, L"MediaLibrary", L"AutoUpdate", 1) != 0
             : true;
-        const int mlCount = std::clamp(ReadInt(path_, L"MediaLibrary", L"Count", 0), 0, 256);
+        const int mlCount = std::clamp(ReadInt(filePath, L"MediaLibrary", L"Count", 0), 0, 256);
         for (int index = 0; index < mlCount; ++index) {
-            const std::wstring folder = ReadString(path_, L"MediaLibrary",
+            const std::wstring folder = ReadString(filePath, L"MediaLibrary",
                 (L"Folder" + std::to_wstring(index)).c_str());
             if (!IsBlank(folder)) {
                 settings.mediaLibraryFolders.push_back(folder);
             }
         }
 
-        settings.desktopLyrics.visible = ReadInt(path_, L"DesktopLyrics", L"Visible", 0) != 0;
-        settings.desktopLyrics.x = ReadInt(path_, L"DesktopLyrics", L"X", 100);
-        settings.desktopLyrics.y = ReadInt(path_, L"DesktopLyrics", L"Y", 100);
-        settings.desktopLyrics.width = std::max(80, ReadInt(path_, L"DesktopLyrics", L"Width", 320));
-        settings.desktopLyrics.locked = ReadInt(path_, L"DesktopLyrics", L"Locked", 0) != 0;
-        settings.desktopLyrics.fontSize = std::clamp(ReadInt(path_, L"DesktopLyrics", L"FontSize", 28), 12, 72);
-        settings.desktopLyrics.color = static_cast<COLORREF>(ReadInt(path_, L"DesktopLyrics", L"Color",
+        settings.desktopLyrics.visible = ReadInt(filePath, L"DesktopLyrics", L"Visible", 0) != 0;
+        settings.desktopLyrics.x = ReadInt(filePath, L"DesktopLyrics", L"X", 100);
+        settings.desktopLyrics.y = ReadInt(filePath, L"DesktopLyrics", L"Y", 100);
+        settings.desktopLyrics.width = std::max(80, ReadInt(filePath, L"DesktopLyrics", L"Width", 320));
+        settings.desktopLyrics.locked = ReadInt(filePath, L"DesktopLyrics", L"Locked", 0) != 0;
+        settings.desktopLyrics.fontSize = std::clamp(
+            ReadInt(filePath, L"DesktopLyrics", L"FontSize", 28), 12, 72);
+        settings.desktopLyrics.color = static_cast<COLORREF>(ReadInt(filePath, L"DesktopLyrics", L"Color",
             static_cast<int>(RGB(255, 255, 255))));
-        settings.desktopLyrics.color2 = static_cast<COLORREF>(ReadInt(path_, L"DesktopLyrics", L"Color2",
+        settings.desktopLyrics.color2 = static_cast<COLORREF>(ReadInt(filePath, L"DesktopLyrics", L"Color2",
             static_cast<int>(settings.desktopLyrics.color)));
-        settings.desktopLyrics.color3 = static_cast<COLORREF>(ReadInt(path_, L"DesktopLyrics", L"Color3",
+        settings.desktopLyrics.color3 = static_cast<COLORREF>(ReadInt(filePath, L"DesktopLyrics", L"Color3",
             static_cast<int>(settings.desktopLyrics.color)));
-        settings.lyricsAutoFit = ReadInt(path_, L"Lyrics", L"AutoFit", 1) != 0;
-        settings.lyricsFullscreen = ReadInt(path_, L"Lyrics", L"Fullscreen", 0) != 0;
-        settings.lyricsColor = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"Color",
+        settings.lyricsAutoFit = ReadInt(filePath, L"Lyrics", L"AutoFit", 1) != 0;
+        settings.lyricsKaraoke = ReadInt(filePath, L"Lyrics", L"Karaoke", 0) != 0;
+        settings.lyricsSingleLine = ReadInt(filePath, L"Lyrics", L"SingleLine", 0) != 0;
+        settings.lyricsLineSpacing = std::clamp(
+            ReadInt(filePath, L"Lyrics", L"LineSpacing", 0), 0, 16);
+        settings.lyricsPaddingX = std::clamp(
+            ReadInt(filePath, L"Lyrics", L"PaddingX", 10), 0, 300);
+        settings.lyricsFontFace =
+            ReadString(filePath, L"Lyrics", L"FontFace", L"Microsoft YaHei UI");
+        settings.lyricsFullscreen = ReadInt(filePath, L"Lyrics", L"Fullscreen", 0) != 0;
+        settings.lyricsColor = static_cast<COLORREF>(ReadInt(filePath, L"Lyrics", L"Color",
             static_cast<int>(RGB(225, 249, 255))));
-        settings.panelLyricsFontSize = std::clamp(ReadInt(path_, L"Lyrics", L"PanelFontSize", 16), 12, 28);
-        settings.fullscreenLyricsFontSize = std::clamp(ReadInt(path_, L"Lyrics", L"FullscreenFontSize", 28), 12, 48);
-        settings.fullscreenLyricsColor = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"FullscreenColor",
+        settings.panelLyricsFontSize = std::clamp(ReadInt(filePath, L"Lyrics", L"PanelFontSize", 16), 12, 28);
+        settings.fullscreenLyricsFontSize = std::clamp(ReadInt(filePath, L"Lyrics", L"FullscreenFontSize", 28), 12, 48);
+        settings.fullscreenLyricsColor = static_cast<COLORREF>(ReadInt(filePath, L"Lyrics", L"FullscreenColor",
             static_cast<int>(RGB(225, 249, 255))));
-        settings.lyricsColor2 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"Color2",
+        settings.lyricsColor2 = static_cast<COLORREF>(ReadInt(filePath, L"Lyrics", L"Color2",
             static_cast<int>(settings.lyricsColor)));
-        settings.lyricsColor3 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"Color3",
+        settings.lyricsColor3 = static_cast<COLORREF>(ReadInt(filePath, L"Lyrics", L"Color3",
             static_cast<int>(settings.lyricsColor)));
-        settings.fullscreenLyricsColor2 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"FullscreenColor2",
+        settings.fullscreenLyricsColor2 = static_cast<COLORREF>(ReadInt(filePath, L"Lyrics", L"FullscreenColor2",
             static_cast<int>(settings.fullscreenLyricsColor)));
-        settings.fullscreenLyricsColor3 = static_cast<COLORREF>(ReadInt(path_, L"Lyrics", L"FullscreenColor3",
+        settings.fullscreenLyricsColor3 = static_cast<COLORREF>(ReadInt(filePath, L"Lyrics", L"FullscreenColor3",
             static_cast<int>(settings.fullscreenLyricsColor)));
 
-        settings.currentTrackPath = ReadString(path_, PlaylistSection, L"CurrentTrackPath");
-        const int count = ReadInt(path_, PlaylistSection, L"Count", 0);
+        settings.currentTrackPath = ReadString(filePath, PlaylistSection, L"CurrentTrackPath");
+        const int count = ReadInt(filePath, PlaylistSection, L"Count", 0);
         for (int index = 0; index < count; ++index) {
             const std::wstring key = L"Track" + std::to_wstring(index);
-            const std::wstring path = ReadString(path_, PlaylistSection, key.c_str());
+            const std::wstring path = ReadString(filePath, PlaylistSection, key.c_str());
             if (IsBlank(path) || !Playlist::IsSupported(path)) {
                 continue;
             }
@@ -303,19 +331,19 @@ AppSettings SettingsStore::Load() const {
             settings.currentTrackPath.clear();
         }
 
-        const int playlistCount = std::clamp(ReadInt(path_, L"Playlists", L"Count", 0), 0, 128);
+        const int playlistCount = std::clamp(ReadInt(filePath, L"Playlists", L"Count", 0), 0, 128);
         for (int index = 0; index < playlistCount; ++index) {
             const std::wstring section = L"Playlist." + std::to_wstring(index);
             SavedPlaylist saved;
-            saved.name = ReadString(path_, section.c_str(), L"Name");
+            saved.name = ReadString(filePath, section.c_str(), L"Name");
             if (saved.name.empty()) {
                 saved.name = index == 0 ? L"默认列表" : L"新列表" + std::to_wstring(index + 1);
             }
-            saved.currentTrackPath = ReadString(path_, section.c_str(), L"CurrentTrackPath");
-            const int trackCount = ReadInt(path_, section.c_str(), L"Count", 0);
+            saved.currentTrackPath = ReadString(filePath, section.c_str(), L"CurrentTrackPath");
+            const int trackCount = ReadInt(filePath, section.c_str(), L"Count", 0);
             for (int trackIndex = 0; trackIndex < trackCount; ++trackIndex) {
                 const std::wstring key = L"Track" + std::to_wstring(trackIndex);
-                const std::wstring path = ReadString(path_, section.c_str(), key.c_str());
+                const std::wstring path = ReadString(filePath, section.c_str(), key.c_str());
                 if (IsBlank(path) || !Playlist::IsSupported(path)) {
                     continue;
                 }
@@ -337,7 +365,7 @@ AppSettings SettingsStore::Load() const {
         if (settings.playlists.empty()) {
             settings.playlists.push_back(SavedPlaylist{ L"默认列表", settings.playlist, settings.currentTrackPath });
         }
-        settings.currentPlaylistIndex = std::clamp(ReadInt(path_, L"Playlists", L"Current", 0),
+        settings.currentPlaylistIndex = std::clamp(ReadInt(filePath, L"Playlists", L"Current", 0),
             0, static_cast<int>(settings.playlists.size()) - 1);
         const SavedPlaylist& active = settings.playlists[static_cast<std::size_t>(settings.currentPlaylistIndex)];
         settings.playlist = active.tracks;
@@ -400,6 +428,9 @@ void SettingsStore::Save(const AppSettings& settings) const {
         appendSection(PlayerSection);
         appendInt(L"Volume", settings.volume);
         appendInt(L"IsMuted", settings.isMuted ? 1 : 0);
+        appendInt(L"FadeEnabled", settings.fadeEnabled ? 1 : 0);
+        appendInt(L"FadeMilliseconds", settings.fadeDurationMs);
+        appendInt(L"AutoPlayOnStartup", settings.autoPlayOnStartup ? 1 : 0);
         appendInt(L"PlaybackMode", static_cast<int>(settings.playbackMode));
         appendOptionalInt(L"WindowX", settings.windowX);
         appendOptionalInt(L"WindowY", settings.windowY);
@@ -441,6 +472,11 @@ void SettingsStore::Save(const AppSettings& settings) const {
         appendInt(L"Color3", static_cast<int>(settings.desktopLyrics.color3));
         appendSection(L"Lyrics");
         appendInt(L"AutoFit", settings.lyricsAutoFit ? 1 : 0);
+        appendInt(L"Karaoke", settings.lyricsKaraoke ? 1 : 0);
+        appendInt(L"SingleLine", settings.lyricsSingleLine ? 1 : 0);
+        appendInt(L"LineSpacing", settings.lyricsLineSpacing);
+        appendInt(L"PaddingX", settings.lyricsPaddingX);
+        appendValue(L"FontFace", settings.lyricsFontFace);
         appendInt(L"Fullscreen", settings.lyricsFullscreen ? 1 : 0);
         appendInt(L"Color", static_cast<int>(settings.lyricsColor));
         appendInt(L"Color2", static_cast<int>(settings.lyricsColor2));

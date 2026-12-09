@@ -32,8 +32,6 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr UINT32 TargetBitrateBps = 128000; // 128 kbps
-constexpr UINT32 TargetBytesPerSecond = TargetBitrateBps / 8;
 constexpr DWORD FirstAudioStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
 
 std::wstring HrToString(HRESULT hr) {
@@ -76,9 +74,9 @@ HRESULT BuildPcmType(const ComPtr<IMFMediaType>& native, ComPtr<IMFMediaType>& p
     return S_OK;
 }
 
-// 手动构造压缩输出类型：通道/采样率沿用源，码率固定 128 kbps。
+// 手动构造压缩输出类型：通道/采样率沿用源，码率使用用户选择的 kbps。
 HRESULT BuildCompressedOutputType(const ComPtr<IMFMediaType>& native, ConvertFormat format,
-    ComPtr<IMFMediaType>& outType) {
+    int bitrateKbps, ComPtr<IMFMediaType>& outType) {
     UINT32 channels = 2;
     UINT32 sampleRate = 44100;
     if (native) {
@@ -88,6 +86,10 @@ HRESULT BuildCompressedOutputType(const ComPtr<IMFMediaType>& native, ConvertFor
     if (channels == 0) channels = 2;
     if (sampleRate == 0) sampleRate = 44100;
 
+    // 码率限制在常见编码器支持的范围内，避免配置被拒绝。
+    const int clampedKbps = (std::clamp)(bitrateKbps, 32, 320);
+    const UINT32 bytesPerSecond = static_cast<UINT32>(clampedKbps) * 1000u / 8u;
+
     HRESULT hr = MFCreateMediaType(&outType);
     if (FAILED(hr)) {
         return hr;
@@ -96,7 +98,7 @@ HRESULT BuildCompressedOutputType(const ComPtr<IMFMediaType>& native, ConvertFor
     outType->SetGUID(MF_MT_SUBTYPE, SubtypeForFormat(format));
     outType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channels);
     outType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate);
-    outType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, TargetBytesPerSecond);
+    outType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytesPerSecond);
     if (format == ConvertFormat::M4a) {
         // MP4 容器内的原始 AAC 载荷。
         outType->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0);
@@ -128,6 +130,7 @@ std::wstring ConvertExtension(ConvertFormat format) {
 bool ConvertAudioFile(const std::wstring& inputPath,
                       const std::wstring& outputPath,
                       ConvertFormat format,
+                      int bitrateKbps,
                       std::atomic<bool>& cancel,
                       const std::function<void(double fileProgress)>& progress,
                       std::wstring& error) {
@@ -192,7 +195,7 @@ bool ConvertAudioFile(const std::wstring& inputPath,
             return false;
         }
     } else {
-        hr = BuildCompressedOutputType(nativeType, format, outputType);
+        hr = BuildCompressedOutputType(nativeType, format, bitrateKbps, outputType);
         if (FAILED(hr) || outputType == nullptr) {
             error = L"当前系统不支持编码为该格式（" + HrToString(hr) + L"）。"
                 L"MP3 编码需要 Windows 8 或更高版本。";

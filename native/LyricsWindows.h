@@ -25,8 +25,17 @@ public:
     bool IsVisible() const;
 
     void SetLyrics(const std::wstring& text);
+    // 传入完整歌词与当前行索引：单行模式只显示当前行，多行模式显示上下三行。
+    void SetLines(const std::vector<std::wstring>& lines, int currentLine);
+    // 桌面歌词显示模式：单行 / 最多两行（一行居中，两行首行靠左、次行靠右）。
+    void SetDisplayMode(bool multiLine);
+    // 卡拉OK扫光进度：0~1，负数表示关闭。
+    void SetKaraokeProgress(double progress);
+    // 文字距窗口左右边缘的距离（像素）。
+    void SetPaddingX(int padding);
     void SetLocked(bool locked);
     void SetFontSize(int size);
+    void SetFontFace(const wchar_t* face);
     void SetColor(COLORREF color);
     // 三色渐变的中间色、终点色；与起点色相同时为单色。
     void SetGradientColors(COLORREF c2, COLORREF c3);
@@ -54,6 +63,12 @@ private:
     COLORREF color3_ = RGB(255, 255, 255);
     bool locked_ = false;
     bool autoFit_ = true;
+    std::vector<std::wstring> lines_;
+    int currentLine_ = 0;
+    bool multiLine_ = false;
+    double karaokeProgress_ = -1.0;
+    int paddingX_ = 10;
+    std::wstring face_ = L"Microsoft YaHei UI";
     HFONT font_ = nullptr;
 };
 
@@ -78,6 +93,10 @@ public:
     void SetGradientColors(COLORREF c2, COLORREF c3);
     // 字号独立设置。
     void SetFontSize(int size);
+    // 歌词字体（面板 / 桌面 / 全屏共用）。
+    void SetFontFace(const wchar_t* face);
+    // 卡拉OK扫光进度：0~1，负数表示关闭。
+    void SetKaraokeProgress(double progress);
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -95,6 +114,8 @@ private:
     COLORREF currentColor3_ = RGB(225, 249, 255);
     COLORREF sideColor_ = RGB(115, 157, 181);
     COLORREF backgroundColor_ = RGB(7, 30, 52);
+    double karaokeProgress_ = -1.0;
+    std::wstring face_ = L"Microsoft YaHei UI";
 };
 
 } // namespace lockking

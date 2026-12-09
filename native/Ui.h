@@ -6,7 +6,8 @@
 namespace lockking::ui {
 
 int Scale(int value, UINT dpi);
-HFONT CreateUiFont(UINT dpi, int pointSize, int weight, bool mono = false);
+HFONT CreateUiFont(UINT dpi, int pointSize, int weight, bool mono = false,
+    const wchar_t* faceName = nullptr);
 void FillGradient(HDC dc, const RECT& rect, COLORREF start, COLORREF end, bool vertical = true);
 void DrawText(HDC dc, const std::wstring& text, HFONT font, RECT rect, COLORREF color,
     UINT format = DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);

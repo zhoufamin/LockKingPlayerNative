@@ -15,16 +15,16 @@
 namespace lockking {
 
 struct DesktopLyricsSettings {
-    bool visible = false;
-    int x = 100;
-    int y = 100;
-    int width = 320;
+    bool visible = true;
+    int x = 520;
+    int y = 951;
+    int width = 931;
     bool locked = false;
-    int fontSize = 28;
-    COLORREF color = RGB(255, 255, 255);
-    // 桌面歌词三色渐变的中间色、终点色（默认与起点色相同，即单色）。
-    COLORREF color2 = RGB(255, 255, 255);
-    COLORREF color3 = RGB(255, 255, 255);
+    int fontSize = 41;
+    COLORREF color = RGB(255, 0, 0);
+    // 桌面歌词三色渐变的中间色、终点色。
+    COLORREF color2 = RGB(128, 128, 128);
+    COLORREF color3 = RGB(255, 0, 128);
 };
 
 struct SavedPlaylist {
@@ -45,45 +45,61 @@ struct SavedWindowBounds {
 };
 
 struct AppSettings {
-    int volume = 75;
+    int volume = 50;
     bool isMuted = false;
+    // 播放声音淡入淡出（开始/恢复播放时淡入，暂停/停止时淡出）。
+    bool fadeEnabled = true;
+    // 淡入淡出时长（毫秒），0~2000。
+    int fadeDurationMs = 926;
+    // 启动软件时自动播放上次的歌曲。
+    bool autoPlayOnStartup = false;
     PlaybackMode playbackMode = PlaybackMode::RepeatAll;
     std::vector<std::wstring> playlist;
     std::wstring currentTrackPath;
     std::vector<SavedPlaylist> playlists;
     int currentPlaylistIndex = 0;
-    std::optional<int> windowX;
-    std::optional<int> windowY;
+    std::optional<int> windowX = 605;
+    std::optional<int> windowY = 167;
     int windowWidth = 270;
     int windowHeight = 168;
     bool miniMode = false;
-    std::optional<int> miniWindowX;
-    std::optional<int> miniWindowY;
-    int miniLyricsWidth = 200;
-    std::optional<SavedWindowBounds> miniLyricsWindow;
-    std::optional<SavedWindowBounds> lyricsWindow;
-    std::optional<SavedWindowBounds> playlistWindow;
-    std::optional<SavedWindowBounds> equalizerWindow;
+    std::optional<int> miniWindowX = 733;
+    std::optional<int> miniWindowY = 16;
+    int miniLyricsWidth = 322;
+    std::optional<SavedWindowBounds> miniLyricsWindow = SavedWindowBounds{ 933, 16, 322, 25, true, true, 200, 0 };
+    std::optional<SavedWindowBounds> lyricsWindow = SavedWindowBounds{ 875, 167, 322, 484, true, true, 270, 0 };
+    std::optional<SavedWindowBounds> playlistWindow = SavedWindowBounds{ 605, 335, 270, 316, true, true, 0, 168 };
+    std::optional<SavedWindowBounds> equalizerWindow = SavedWindowBounds{ 605, 651, 270, 168, true, false, 0, 484 };
     bool alwaysOnTop = false;
-    bool equalizerEnabled = false;
-    std::array<float, 10> equalizerGains{};
+    bool equalizerEnabled = true;
+    std::array<float, 10> equalizerGains{ 3.0f, 2.0f, 1.0f, 0.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 3.0f };
     bool trackInfoPopup = true;
     std::vector<std::wstring> mediaLibraryFolders;
-    bool mediaLibraryAutoUpdate = true;
+    bool mediaLibraryAutoUpdate = false;
     DesktopLyricsSettings desktopLyrics;
     bool lyricsAutoFit = true;
+    // 卡拉OK模式：面板歌词当前行按时间从左到右扫光。
+    bool lyricsKaraoke = false;
+    // 单行显示（桌面歌词）。
+    bool lyricsSingleLine = true;
+    // 面板歌词附加行距（像素，0~16）。
+    int lyricsLineSpacing = 0;
+    // 桌面歌词文字距窗口左右边缘的像素。
+    int lyricsPaddingX = 159;
+    // 歌词字体（面板 / 桌面 / 全屏共用）。
+    std::wstring lyricsFontFace = L"Microsoft YaHei UI";
     bool lyricsFullscreen = false;
-    COLORREF lyricsColor = RGB(225, 249, 255);
+    COLORREF lyricsColor = RGB(255, 0, 0);
     // 三种歌词的字号独立调节：面板歌词、全屏歌词（桌面歌词在 desktopLyrics.fontSize）。
     int panelLyricsFontSize = 16;
     int fullscreenLyricsFontSize = 28;
     // 面板歌词用 lyricsColor，桌面歌词用 desktopLyrics.color，全屏歌词独立。
-    COLORREF fullscreenLyricsColor = RGB(225, 249, 255);
+    COLORREF fullscreenLyricsColor = RGB(255, 0, 0);
     // 面板 / 全屏歌词三色渐变的中间色、终点色。
-    COLORREF lyricsColor2 = RGB(225, 249, 255);
-    COLORREF lyricsColor3 = RGB(225, 249, 255);
-    COLORREF fullscreenLyricsColor2 = RGB(225, 249, 255);
-    COLORREF fullscreenLyricsColor3 = RGB(225, 249, 255);
+    COLORREF lyricsColor2 = RGB(128, 128, 128);
+    COLORREF lyricsColor3 = RGB(255, 0, 128);
+    COLORREF fullscreenLyricsColor2 = RGB(128, 128, 128);
+    COLORREF fullscreenLyricsColor3 = RGB(255, 0, 128);
 };
 
 class SettingsStore {
@@ -91,10 +107,13 @@ public:
     SettingsStore();
 
     AppSettings Load() const;
+    AppSettings LoadDefaults() const;
     void Save(const AppSettings& settings) const;
     const std::wstring& Path() const noexcept;
 
 private:
+    AppSettings LoadFrom(const std::wstring& filePath) const;
+
     std::wstring path_;
 };
 

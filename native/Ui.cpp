@@ -12,11 +12,13 @@ int Scale(int value, UINT dpi) {
     return MulDiv(value, static_cast<int>(dpi), 96);
 }
 
-HFONT CreateUiFont(UINT dpi, int pointSize, int weight, bool mono) {
+HFONT CreateUiFont(UINT dpi, int pointSize, int weight, bool mono, const wchar_t* faceName) {
     const int height = -MulDiv(pointSize, static_cast<int>(dpi), 72);
+    const wchar_t* face = faceName != nullptr && faceName[0] != L'\0' ? faceName :
+        (mono ? L"Consolas" : L"Microsoft YaHei UI");
     return CreateFontW(height, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
-        mono ? L"Consolas" : L"Microsoft YaHei UI");
+        face);
 }
 
 void FillGradient(HDC dc, const RECT& rect, COLORREF start, COLORREF end, bool vertical) {
