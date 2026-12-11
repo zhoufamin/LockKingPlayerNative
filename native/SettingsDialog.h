@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include "SettingsStore.h"
+#include "SkinManager.h"
 
 namespace lockking {
 
@@ -23,6 +24,11 @@ public:
     virtual void ApplyLyricsFonts() {}
     // 三种歌词颜色调整后调用。
     virtual void ApplyLyricsColors() {}
+    // 切换皮肤后立即重绘主窗口与各面板。
+    virtual bool ApplySkin(const std::wstring& /*skinName*/) { return false; }
+    // 设置窗口读取当前皮肤状态，使 F12 面板也跟随换肤。
+    virtual bool IsSkinActive() const { return false; }
+    virtual SkinManager::Palette SkinPalette() const { return {}; }
     virtual void SaveSettingsNow() = 0;
     // “工具”页动作：打开格式转换对话框 / 关联音视频文件。
     virtual void OpenConvertDialog() {}

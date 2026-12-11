@@ -14,6 +14,7 @@
 
 #include "resource.h"
 #include "CoreApi.h"
+#include "SkinManager.h"
 #include "Ui.h"
 
 #pragma comment(lib, "comdlg32.lib")
@@ -31,6 +32,7 @@ constexpr int kPageMedia = 2;
 constexpr int kPageLyrics = 3;
 constexpr int kPageShortcut = 4;
 constexpr int kPageTool = 5;
+constexpr int kPageSkin = 6;
 
 constexpr COLORREF kSettingsChrome = RGB(7, 30, 52);
 constexpr COLORREF kSettingsPanel = RGB(10, 36, 59);
@@ -126,7 +128,8 @@ const int kSettingsButtonIds[] = {
     IDC_LRC_SWATCH_PANEL1, IDC_LRC_SWATCH_PANEL2, IDC_LRC_SWATCH_PANEL3,
     IDC_LRC_SWATCH_DESKTOP1, IDC_LRC_SWATCH_DESKTOP2, IDC_LRC_SWATCH_DESKTOP3,
     IDC_LRC_SWATCH_FULL1, IDC_LRC_SWATCH_FULL2, IDC_LRC_SWATCH_FULL3,
-    IDC_TOOL_CONVERT, IDC_TOOL_ASSOCIATE, IDC_SETTINGS_DEFAULTS, IDOK,
+    IDC_TOOL_CONVERT, IDC_TOOL_ASSOCIATE, IDC_SKIN_OPEN_FOLDER,
+    IDC_SETTINGS_DEFAULTS, IDOK,
 };
 
 bool IsSettingsButton(int id) {
@@ -179,6 +182,8 @@ const int kAboutPageIds[] = { IDC_ABOUT_ICON, IDC_ABOUT_TITLE, IDC_ABOUT_META1,
     IDC_ABOUT_META2, IDC_ABOUT_AUTHOR, IDC_ABOUT_META3, IDC_ABOUT_META4,
     IDC_ABOUT_SEPARATOR, IDC_ABOUT_BRIEF, IDC_ABOUT_INFO };
 const int kFeaturesPageIds[] = { IDC_FEATURES_INFO };
+const int kSkinPageIds[] = { IDC_SKIN_LABEL, IDC_SKIN_LIST, IDC_SKIN_HINT,
+    IDC_SKIN_OPEN_FOLDER };
 
 struct PageGroup {
     const int* ids;
@@ -192,14 +197,58 @@ const PageGroup kPages[] = {
     { kLyricsPageIds, _countof(kLyricsPageIds) },
     { kShortcutPageIds, _countof(kShortcutPageIds) },
     { kToolPageIds, _countof(kToolPageIds) },
+    { kSkinPageIds, _countof(kSkinPageIds) },
 };
 
 const wchar_t* kPageTitles[] = {
     L"关于", L"功能介绍", L"媒体库设置", L"歌词设置", L"快捷键说明", L"工具",
+    L"皮肤设置",
 };
 
 SettingsHost* Host(HWND dialog) {
     return reinterpret_cast<SettingsHost*>(GetWindowLongPtrW(dialog, GWLP_USERDATA));
+}
+
+// 设置窗口使用的调色板：经典界面保持原样，皮肤模式下全部取自当前 skin.ini。
+struct SettingsTheme {
+    COLORREF chrome = kSettingsChrome;
+    COLORREF panel = kSettingsPanel;
+    COLORREF accent = kSettingsAccent;
+    COLORREF accentDim = kSettingsSelected;
+    COLORREF text = kSettingsText;
+    COLORREF muted = kSettingsMuted;
+    COLORREF border = kSettingsBorder;
+    COLORREF selected = kSettingsSelected;
+    COLORREF onAccent = RGB(255, 255, 255);
+};
+
+COLORREF BlendSettingsColor(COLORREF a, COLORREF b, double amount) {
+    const double t = std::clamp(amount, 0.0, 1.0);
+    const auto channel = [t](int from, int to) -> BYTE {
+        return static_cast<BYTE>(std::lround(from + (to - from) * t));
+    };
+    return RGB(channel(GetRValue(a), GetRValue(b)),
+        channel(GetGValue(a), GetGValue(b)),
+        channel(GetBValue(a), GetBValue(b)));
+}
+
+SettingsTheme CurrentTheme(HWND dialog) {
+    SettingsTheme theme;
+    SettingsHost* host = Host(dialog);
+    if (host == nullptr || !host->IsSkinActive()) {
+        return theme;
+    }
+    const SkinManager::Palette& palette = host->SkinPalette();
+    theme.chrome = palette.bodyBottom;
+    theme.panel = palette.bodyTop;
+    theme.accent = palette.accent;
+    theme.accentDim = palette.accentDim;
+    theme.text = palette.text;
+    theme.muted = palette.muted;
+    theme.border = palette.border;
+    theme.selected = palette.accentDim;
+    theme.onAccent = palette.screen;
+    return theme;
 }
 
 void ShowPage(HWND dialog, int page) {
@@ -436,6 +485,26 @@ void InitToolPage(HWND dialog) {
 
 // 拖动窗口时吸附对齐到播放器的主窗口与各面板窗口边缘。
 
+void InitSkinPage(HWND dialog) {
+    HWND combo = GetDlgItem(dialog, IDC_SKIN_LIST);
+    if (combo == nullptr) {
+        return;
+    }
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    SettingsHost* host = Host(dialog);
+    const std::wstring current = host != nullptr ? host->Settings().skinName : std::wstring();
+    const std::vector<SkinManager::SkinInfo> skins = SkinManager::AvailableSkins();
+    int selected = 0;
+    for (std::size_t index = 0; index < skins.size(); ++index) {
+        SendMessageW(combo, CB_ADDSTRING, 0,
+            reinterpret_cast<LPARAM>(skins[index].name.c_str()));
+        if (skins[index].id == current || skins[index].name == current) {
+            selected = static_cast<int>(index);
+        }
+    }
+    SendMessageW(combo, CB_SETCURSEL, selected, 0);
+}
+
 void InitShortcutPage(HWND dialog) {
     const std::wstring text =
         L"全局快捷键（F1~F12）\r\n\r\n"
@@ -462,7 +531,7 @@ void InitAboutPage(HWND dialog) {
     SetDlgItemTextW(dialog, IDC_ABOUT_META1, L"作者：");
     SetDlgItemTextW(dialog, IDC_ABOUT_AUTHOR, L"周师");
     SetDlgItemTextW(dialog, IDC_ABOUT_META2, L"版权所有：周师开锁服务部");
-    SetDlgItemTextW(dialog, IDC_ABOUT_META3, L"版本：1.0.2.0");
+    SetDlgItemTextW(dialog, IDC_ABOUT_META3, L"版本：1.0.3.0");
     SetDlgItemTextW(dialog, IDC_ABOUT_META4, L"日期：2026-12-05");
     const std::wstring intro =
         L"开锁哥17787860873 是一款轻巧的 Windows 音乐播放器，\r\n"
@@ -490,46 +559,28 @@ void InitFeaturesPage(HWND dialog) {
         L"· 音效：三种频谱视觉（点击切换）+ 10 段均衡器\r\n"
         L"· 播放：顺序 / 单曲循环 / 列表循环 / 随机\r\n"
         L"· 工具：音频格式转换、迷你模式、托盘、媒体库更新、文件关联\r\n"
-        L"· 界面：简洁深色风格，快捷键 F1–F12，设置修改后立即保存\r\n"
+        L"· 界面：内置浅蓝黑绿 / 暖夜金橙皮肤，可随时切换或选经典界面\r\n"
+        L"· 操作：简洁深色风格，快捷键 F1–F12，设置修改后立即保存\r\n"
         L"· 数据：设置与播放列表保存在本地\r\n"
         L"运行环境：Windows 7 SP1 / 8 / 8.1 / 10 / 11";
     SetDlgItemTextW(dialog, IDC_FEATURES_INFO, features.c_str());
     InvalidateRect(GetDlgItem(dialog, IDC_FEATURES_INFO), nullptr, TRUE);
 }
 
-constexpr wchar_t HandCursorPreviousProcProperty[] = L"LockKingSettingsHandCursorPrev";
 constexpr wchar_t LinkTooltipProperty[] = L"LockKingSettingsLinkTooltip";
 constexpr wchar_t HeaderFontProperty[] = L"LockKingSettingsHeaderFont";
 constexpr wchar_t TitleFontProperty[] = L"LockKingSettingsTitleFont";
 constexpr wchar_t BriefFontProperty[] = L"LockKingSettingsBriefFont";
 
+// 设置窗口的字体按系统 DPI 创建；字体参数与主窗口一致，统一复用 ui::CreateUiFont。
 HFONT CreateUiFont(int pointSize, int weight) {
     HDC screenDc = GetDC(nullptr);
-    const int dpi = screenDc != nullptr ? GetDeviceCaps(screenDc, LOGPIXELSY) : 96;
+    const UINT dpi = screenDc != nullptr
+        ? static_cast<UINT>(GetDeviceCaps(screenDc, LOGPIXELSY)) : 96u;
     if (screenDc != nullptr) {
         ReleaseDC(nullptr, screenDc);
     }
-    return CreateFontW(-MulDiv(pointSize, dpi, 72), 0, 0, 0, weight, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH, L"Microsoft YaHei UI");
-}
-
-LRESULT CALLBACK HandCursorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
-    if (message == WM_SETCURSOR) {
-        SetCursor(LoadCursorW(nullptr, IDC_HAND));
-        return TRUE;
-    }
-    const auto previous = reinterpret_cast<WNDPROC>(GetPropW(hwnd, HandCursorPreviousProcProperty));
-    return CallWindowProcW(previous, hwnd, message, wParam, lParam);
-}
-
-void SubclassHandCursor(HWND control) {
-    if (control == nullptr || GetPropW(control, HandCursorPreviousProcProperty) != nullptr) {
-        return;
-    }
-    const LONG_PTR previous = GetWindowLongPtrW(control, GWLP_WNDPROC);
-    SetPropW(control, HandCursorPreviousProcProperty, reinterpret_cast<HANDLE>(previous));
-    SetWindowLongPtrW(control, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HandCursorProc));
+    return ui::CreateUiFont(dpi, pointSize, weight);
 }
 
 constexpr wchar_t NavHoverProperty[] = L"LockKingSettingsNavHover";
@@ -590,7 +641,7 @@ void FillSolid(HDC dc, const RECT& rect, COLORREF color) {
     DeleteObject(brush);
 }
 
-void ApplyDarkTitleBar(HWND dialog) {
+void ApplyDarkTitleBar(HWND dialog, const SettingsTheme& theme) {
     using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
     const HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
     if (dwm == nullptr) {
@@ -603,12 +654,29 @@ void ApplyDarkTitleBar(HWND dialog) {
         if (FAILED(setAttribute(dialog, 20, &enabled, sizeof(enabled)))) {
             setAttribute(dialog, 19, &enabled, sizeof(enabled));
         }
+        // Win10 19041+ 可直接给标题栏上色，避免 F12 顶部仍是系统蓝色。
+        const DWORD caption = theme.chrome & 0xFFFFFF;
+        const DWORD captionText = theme.text & 0xFFFFFF;
+        setAttribute(dialog, 35, &caption, sizeof(caption));       // DWMWA_CAPTION_COLOR
+        setAttribute(dialog, 36, &captionText, sizeof(captionText)); // DWMWA_TEXT_COLOR
     }
     FreeLibrary(dwm);
 }
 
+// 换肤后立即刷新设置窗口本身及所有子控件，避免必须切换页面才变色。
+void RefreshSettingsTheme(HWND dialog) {
+    ApplyDarkTitleBar(dialog, CurrentTheme(dialog));
+    InvalidateRect(dialog, nullptr, TRUE);
+    EnumChildWindows(dialog, [](HWND child, LPARAM) -> BOOL {
+        InvalidateRect(child, nullptr, TRUE);
+        UpdateWindow(child);
+        return TRUE;
+    }, 0);
+    UpdateWindow(dialog);
+}
+
 // 左侧导航强调条：两端渐隐的细横线。
-void DrawFadedSeparator(HDC dc, const RECT& rect) {
+void DrawFadedSeparator(HDC dc, const RECT& rect, COLORREF color) {
     const int width = rect.right - rect.left;
     if (width <= 0) {
         return;
@@ -641,7 +709,7 @@ void DrawFadedSeparator(HDC dc, const RECT& rect) {
         } else if (x >= width - ramp) {
             alpha = (width - 1 - x) * 255 / ramp;
         }
-        pixels[x] = (static_cast<DWORD>(alpha) << 24) | kSettingsBorder;
+        pixels[x] = (static_cast<DWORD>(alpha) << 24) | (color & 0xFFFFFF);
     }
     const HGDIOBJ oldBitmap = SelectObject(memoryDc, bitmap);
     BLENDFUNCTION blend{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
@@ -651,23 +719,25 @@ void DrawFadedSeparator(HDC dc, const RECT& rect) {
     DeleteDC(memoryDc);
 }
 
-// 左侧导航沿用主窗口深蓝背景，选中项使用蓝色渐变。
-void DrawNavItem(const DRAWITEMSTRUCT& item) {
+// 左侧导航背景与强调色均取自当前皮肤；经典界面保持原有深蓝配色。
+void DrawNavItem(HWND dialog, const DRAWITEMSTRUCT& item) {
+    const SettingsTheme theme = CurrentTheme(dialog);
     RECT rect = item.rcItem;
     if (item.itemID == static_cast<UINT>(-1)) {
-        FillSolid(item.hDC, rect, kSettingsChrome);
+        FillSolid(item.hDC, rect, theme.chrome);
         return;
     }
     const bool selected = (item.itemState & ODS_SELECTED) != 0;
     const int hovered = static_cast<int>(reinterpret_cast<INT_PTR>(
         GetPropW(item.hwndItem, L"LockKingSettingsNavHover"))) - 1;
     if (selected) {
-        ui::FillGradient(item.hDC, rect, kSettingsSelected, RGB(26, 95, 208), false);
-        SetTextColor(item.hDC, RGB(255, 255, 255));
+        ui::FillGradient(item.hDC, rect, theme.selected,
+            BlendSettingsColor(theme.selected, theme.accent, 0.45), false);
+        SetTextColor(item.hDC, theme.onAccent);
     } else {
-        FillSolid(item.hDC, rect, kSettingsChrome);
+        FillSolid(item.hDC, rect, theme.chrome);
         SetTextColor(item.hDC,
-            static_cast<int>(item.itemID) == hovered ? kSettingsAccent : kSettingsText);
+            static_cast<int>(item.itemID) == hovered ? theme.accent : theme.text);
     }
     wchar_t text[128]{};
     SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, reinterpret_cast<LPARAM>(text));
@@ -695,20 +765,21 @@ void DrawNavItem(const DRAWITEMSTRUCT& item) {
         if (lineRect.right > rect.right - 8) {
             lineRect.right = rect.right - 8;
         }
-        DrawFadedSeparator(item.hDC, lineRect);
+        DrawFadedSeparator(item.hDC, lineRect, theme.border);
     }
 }
 
-// 页面标题使用面板蓝背景、浅色文字和蓝灰分隔线。
-void DrawHeader(const DRAWITEMSTRUCT& item) {
+// 页面标题使用当前皮肤的面板底色、文字与分隔线。
+void DrawHeader(HWND dialog, const DRAWITEMSTRUCT& item) {
+    const SettingsTheme theme = CurrentTheme(dialog);
     RECT rect = item.rcItem;
-    FillSolid(item.hDC, rect, kSettingsPanel);
+    FillSolid(item.hDC, rect, theme.panel);
     wchar_t text[128]{};
     GetWindowTextW(item.hwndItem, text, _countof(text));
     HFONT font = reinterpret_cast<HFONT>(GetPropW(GetParent(item.hwndItem), HeaderFontProperty));
     HGDIOBJ oldFont = font != nullptr ? SelectObject(item.hDC, font) : nullptr;
     SetBkMode(item.hDC, TRANSPARENT);
-    SetTextColor(item.hDC, kSettingsText);
+    SetTextColor(item.hDC, theme.text);
     RECT textRect = rect;
     textRect.left += 2;
     textRect.bottom -= 2;
@@ -717,7 +788,7 @@ void DrawHeader(const DRAWITEMSTRUCT& item) {
         SelectObject(item.hDC, oldFont);
     }
     RECT line{ rect.left, rect.bottom - 1, rect.right, rect.bottom };
-    HBRUSH lineBrush = CreateSolidBrush(kSettingsBorder);
+    HBRUSH lineBrush = CreateSolidBrush(theme.border);
     if (lineBrush != nullptr) {
         FillRect(item.hDC, &line, lineBrush);
         DeleteObject(lineBrush);
@@ -859,13 +930,14 @@ void DrawSettingsButton(HWND dialog, const DRAWITEMSTRUCT& item) {
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     const bool focused = (item.itemState & ODS_FOCUS) != 0;
-    const COLORREF area = IsContentControl(dialog, item.hwndItem) ? kSettingsPanel : kSettingsChrome;
+    const SettingsTheme theme = CurrentTheme(dialog);
+    const COLORREF area = IsContentControl(dialog, item.hwndItem) ? theme.panel : theme.chrome;
     FillSolid(item.hDC, item.rcItem, area);
 
     // 颜色色块：显示该歌词起点 / 中间 / 终点的当前颜色。
     const LyricsColorEntry* colorEntry = FindColorEntry(static_cast<int>(item.CtlID));
     if (colorEntry != nullptr) {
-        COLORREF color = kSettingsAccent;
+        COLORREF color = theme.accent;
         SettingsHost* host = Host(dialog);
         if (host != nullptr) {
             color = ColorOfEntry(host->Settings(), *colorEntry);
@@ -876,7 +948,7 @@ void DrawSettingsButton(HWND dialog, const DRAWITEMSTRUCT& item) {
         FillRect(item.hDC, &swatch, swatchBrush);
         DeleteObject(swatchBrush);
         const HPEN swatchPen = CreatePen(PS_SOLID, 1,
-            hovered ? kSettingsAccent : kSettingsBorder);
+            hovered ? theme.accent : theme.border);
         const HGDIOBJ oldSwatchPen = SelectObject(item.hDC, swatchPen);
         const HGDIOBJ oldSwatchBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
         Rectangle(item.hDC, swatch.left, swatch.top, swatch.right, swatch.bottom);
@@ -886,17 +958,18 @@ void DrawSettingsButton(HWND dialog, const DRAWITEMSTRUCT& item) {
         return;
     }
 
-    COLORREF fill = primary ? RGB(26, 95, 208) : kSettingsPanel;
+    COLORREF fill = primary ? theme.accentDim : theme.panel;
     if (disabled) {
-        fill = RGB(18, 43, 60);
+        fill = BlendSettingsColor(theme.chrome, theme.muted, 0.15);
     } else if (pressed) {
-        fill = primary ? RGB(19, 72, 159) : RGB(7, 30, 52);
+        fill = primary ? BlendSettingsColor(theme.accent, theme.chrome, 0.35) : theme.chrome;
     } else if (hovered) {
-        fill = primary ? RGB(43, 119, 231) : RGB(20, 57, 82);
+        fill = primary ? BlendSettingsColor(theme.accent, theme.text, 0.15)
+            : BlendSettingsColor(theme.chrome, theme.border, 0.45);
     }
     const HBRUSH brush = CreateSolidBrush(fill);
     const HPEN pen = CreatePen(PS_SOLID, 1,
-        primary || hovered ? kSettingsAccent : kSettingsBorder);
+        primary || hovered ? theme.accent : theme.border);
     const HGDIOBJ oldBrush = SelectObject(item.hDC, brush);
     const HGDIOBJ oldPen = SelectObject(item.hDC, pen);
     RoundRect(item.hDC, item.rcItem.left, item.rcItem.top, item.rcItem.right, item.rcItem.bottom, 12, 12);
@@ -909,12 +982,13 @@ void DrawSettingsButton(HWND dialog, const DRAWITEMSTRUCT& item) {
     GetWindowTextW(item.hwndItem, text, _countof(text));
     const HFONT font = reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
     ui::DrawText(item.hDC, text, font, item.rcItem,
-        disabled ? kSettingsMuted : (primary ? RGB(255, 255, 255) : kSettingsAccent),
+        disabled ? theme.muted : (primary ? theme.onAccent : theme.accent),
         DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (focused) {
         RECT focus = item.rcItem;
         InflateRect(&focus, -3, -3);
-        const HPEN focusPen = CreatePen(PS_SOLID, 1, RGB(176, 226, 255));
+        const HPEN focusPen = CreatePen(PS_SOLID, 1,
+            BlendSettingsColor(theme.accent, theme.text, 0.6));
         const HGDIOBJ oldFocusPen = SelectObject(item.hDC, focusPen);
         const HGDIOBJ oldFocusBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
         RoundRect(item.hDC, focus.left, focus.top, focus.right, focus.bottom, 8, 8);
@@ -929,16 +1003,17 @@ void DrawSettingsCheckbox(HWND dialog, const DRAWITEMSTRUCT& item) {
     const bool hovered = GetPropW(item.hwndItem, SettingsButtonHoverProperty) != nullptr;
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
-    const COLORREF area = IsContentControl(dialog, item.hwndItem) ? kSettingsPanel : kSettingsChrome;
+    const SettingsTheme theme = CurrentTheme(dialog);
+    const COLORREF area = IsContentControl(dialog, item.hwndItem) ? theme.panel : theme.chrome;
     FillSolid(item.hDC, item.rcItem, area);
 
     RECT box{ item.rcItem.left, item.rcItem.top, item.rcItem.left + 14, item.rcItem.top + 14 };
     box.top = item.rcItem.top + ((item.rcItem.bottom - item.rcItem.top) - 14) / 2;
     box.bottom = box.top + 14;
-    const HBRUSH boxBrush = CreateSolidBrush(checked ? kSettingsSelected :
-        (pressed ? kSettingsChrome : kSettingsPanel));
+    const HBRUSH boxBrush = CreateSolidBrush(checked ? theme.accentDim :
+        (pressed ? theme.chrome : theme.panel));
     const HPEN boxPen = CreatePen(PS_SOLID, 1,
-        disabled ? kSettingsMuted : (hovered || checked ? kSettingsAccent : kSettingsBorder));
+        disabled ? theme.muted : (hovered || checked ? theme.accent : theme.border));
     const HGDIOBJ oldBrush = SelectObject(item.hDC, boxBrush);
     const HGDIOBJ oldPen = SelectObject(item.hDC, boxPen);
     RoundRect(item.hDC, box.left, box.top, box.right, box.bottom, 4, 4);
@@ -947,7 +1022,7 @@ void DrawSettingsCheckbox(HWND dialog, const DRAWITEMSTRUCT& item) {
     DeleteObject(boxBrush);
     DeleteObject(boxPen);
     if (checked) {
-        const HPEN checkPen = CreatePen(PS_SOLID, 2, RGB(245, 253, 255));
+        const HPEN checkPen = CreatePen(PS_SOLID, 2, theme.onAccent);
         const HGDIOBJ oldCheckPen = SelectObject(item.hDC, checkPen);
         MoveToEx(item.hDC, box.left + 3, box.top + 7, nullptr);
         LineTo(item.hDC, box.left + 6, box.top + 10);
@@ -960,7 +1035,7 @@ void DrawSettingsCheckbox(HWND dialog, const DRAWITEMSTRUCT& item) {
     GetWindowTextW(item.hwndItem, text, _countof(text));
     RECT label{ box.right + 7, item.rcItem.top, item.rcItem.right, item.rcItem.bottom };
     const HFONT font = reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
-    ui::DrawText(item.hDC, text, font, label, disabled ? kSettingsMuted : kSettingsText,
+    ui::DrawText(item.hDC, text, font, label, disabled ? theme.muted : theme.text,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
@@ -971,16 +1046,16 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
         const HICON icon = LoadIconW(AppInstance(), MAKEINTRESOURCEW(IDI_APP_ICON));
         SendMessageW(dialog, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
         SendMessageW(dialog, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
-        SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_EMAIL_LINK));
-        SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_WEBSITE_LINK));
-        SubclassHandCursor(GetDlgItem(dialog, IDC_SETTINGS_WEBSITE_LINK));
-        SubclassHandCursor(GetDlgItem(dialog, IDC_SETTINGS_EMAIL_LINK));
-        SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_AUTHOR));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_EMAIL_LINK));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_WEBSITE_LINK));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDC_SETTINGS_WEBSITE_LINK));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDC_SETTINGS_EMAIL_LINK));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_AUTHOR));
         if (SettingsHost* host = Host(dialog)) {
             host->SetSettingsDialog(dialog);
         }
         SetWindowTextW(dialog, L"开锁哥17787860873 - 选项");
-        ApplyDarkTitleBar(dialog);
+        ApplyDarkTitleBar(dialog, CurrentTheme(dialog));
         for (int buttonId : kSettingsButtonIds) {
             SubclassSettingsButton(GetDlgItem(dialog, buttonId));
         }
@@ -995,6 +1070,7 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             SendMessageW(nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"歌词"));
             SendMessageW(nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"快捷键"));
             SendMessageW(nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"工具"));
+            SendMessageW(nav, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"皮肤"));
             SendMessageW(nav, LB_SETCURSEL, kPageAbout, 0);
             SubclassNavHover(nav);
             HDC screenDc = GetDC(dialog);
@@ -1018,6 +1094,7 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
         InitMediaPage(dialog);
         InitLyricsPage(dialog);
         InitToolPage(dialog);
+        InitSkinPage(dialog);
         InitShortcutPage(dialog);
         InitAboutPage(dialog);
         InitFeaturesPage(dialog);
@@ -1069,32 +1146,33 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
         break;
     }
     case WM_DRAWITEM: {
+        const SettingsTheme theme = CurrentTheme(dialog);
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
         if (item != nullptr && item->CtlID == IDC_SETTINGS_NAV) {
-            DrawNavItem(*item);
+            DrawNavItem(dialog, *item);
             return TRUE;
         }
         if (item != nullptr && item->CtlID == IDC_SETTINGS_CONTENT) {
-            FillSolid(item->hDC, item->rcItem, kSettingsPanel);
+            FillSolid(item->hDC, item->rcItem, theme.panel);
             return TRUE;
         }
         if (item != nullptr && item->CtlID == IDC_SETTINGS_HEADER) {
-            DrawHeader(*item);
+            DrawHeader(dialog, *item);
             return TRUE;
         }
         if (item != nullptr && item->CtlID == IDC_SETTINGS_DIVIDER) {
             // 导航与内容区之间的分区线。
-            FillSolid(item->hDC, item->rcItem, kSettingsChrome);
+            FillSolid(item->hDC, item->rcItem, theme.chrome);
             RECT line = item->rcItem;
             line.left += 1;
             line.right = line.left + 2;
-            FillSolid(item->hDC, line, kSettingsBorder);
+            FillSolid(item->hDC, line, theme.border);
             return TRUE;
         }
         if (item != nullptr &&
             (item->CtlID == IDC_ABOUT_INFO || item->CtlID == IDC_FEATURES_INFO)) {
             // 简介/功能介绍自绘：按行数均分高度，让多行文字之间留出清晰间距。
-            FillSolid(item->hDC, item->rcItem, kSettingsPanel);
+            FillSolid(item->hDC, item->rcItem, theme.panel);
             wchar_t text[4096]{};
             GetWindowTextW(item->hwndItem, text, _countof(text));
             int lineCount = 1;
@@ -1115,7 +1193,7 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             const HFONT headerFont = reinterpret_cast<HFONT>(GetPropW(dialog, BriefFontProperty));
             const HGDIOBJ oldFont = SelectObject(item->hDC, bodyFont);
             SetBkMode(item->hDC, TRANSPARENT);
-            SetTextColor(item->hDC, kSettingsText);
+            SetTextColor(item->hDC, theme.text);
             int y = item->rcItem.top;
             const wchar_t* lineStart = text;
             for (int i = 0; i < lineCount; ++i) {
@@ -1127,14 +1205,14 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
                 if (length > 0) {
                     const bool isHeader = length == 4 && wcsncmp(lineStart, L"主要功能", 4) == 0;
                     if (isHeader) {
-                        SetTextColor(item->hDC, kSettingsAccent);
+                        SetTextColor(item->hDC, theme.accent);
                         if (headerFont != nullptr) {
                             SelectObject(item->hDC, headerFont);
                         }
                     }
                     TextOutW(item->hDC, item->rcItem.left, y, lineStart, length);
                     if (isHeader) {
-                        SetTextColor(item->hDC, kSettingsText);
+                        SetTextColor(item->hDC, theme.text);
                         if (headerFont != nullptr) {
                             SelectObject(item->hDC, bodyFont);
                         }
@@ -1156,7 +1234,7 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
         }
         if (item != nullptr &&
             (item->CtlID == IDC_ABOUT_SEPARATOR || item->CtlID == IDC_SETTINGS_FOOTER_DIVIDER)) {
-            FillSolid(item->hDC, item->rcItem, kSettingsBorder);
+            FillSolid(item->hDC, item->rcItem, theme.border);
             return TRUE;
         }
         if (item != nullptr && IsSettingsCheckbox(static_cast<int>(item->CtlID))) {
@@ -1169,7 +1247,7 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
         }
         if (item != nullptr && item->CtlID == IDC_ABOUT_ICON) {
             // 自绘图标：按控件尺寸加载对应大小的图标资源，避免放大发虚。
-            FillSolid(item->hDC, item->rcItem, kSettingsPanel);
+            FillSolid(item->hDC, item->rcItem, theme.panel);
             const int width = item->rcItem.right - item->rcItem.left;
             const int height = item->rcItem.bottom - item->rcItem.top;
             const HICON icon = static_cast<HICON>(LoadImageW(AppInstance(),
@@ -1215,6 +1293,33 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
             break;
         }
         AppSettings& s = host->MutableSettings();
+        if (id == IDC_SKIN_LIST && code == CBN_SELCHANGE) {
+            HWND combo = GetDlgItem(dialog, IDC_SKIN_LIST);
+            const int selection = combo != nullptr ?
+                static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0)) : -1;
+            const std::vector<SkinManager::SkinInfo> skins = SkinManager::AvailableSkins();
+            if (selection >= 0 && selection < static_cast<int>(skins.size())) {
+                const std::wstring previousSkin = s.skinName;
+                s.skinName = skins[static_cast<std::size_t>(selection)].id;
+                if (!host->ApplySkin(s.skinName)) {
+                    s.skinName = previousSkin;
+                    InitSkinPage(dialog);
+                    MessageBoxW(dialog, L"皮肤资源加载失败，已保留当前皮肤。",
+                        L"提示", MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
+                host->SaveSettingsNow();
+                RefreshSettingsTheme(dialog);
+            }
+            return TRUE;
+        }
+        if (id == IDC_SKIN_OPEN_FOLDER && code == BN_CLICKED) {
+            const std::wstring directory = SkinManager::SkinsDirectory();
+            if (!directory.empty()) {
+                ShellExecuteW(dialog, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            return TRUE;
+        }
         // 点击色块：直接为对应歌词的起点 / 中间 / 终点颜色选色。
         const LyricsColorEntry* colorEntry = FindColorEntry(static_cast<int>(id));
         if (colorEntry != nullptr && code == BN_CLICKED) {
@@ -1352,22 +1457,23 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
         return TRUE;
     case WM_CTLCOLORDLG: {
         const HDC dc = reinterpret_cast<HDC>(wParam);
-        SetDCBrushColor(dc, kSettingsChrome);
+        SetDCBrushColor(dc, CurrentTheme(dialog).chrome);
         return reinterpret_cast<INT_PTR>(GetStockObject(DC_BRUSH));
     }
     case WM_ERASEBKGND: {
         const HDC dc = reinterpret_cast<HDC>(wParam);
         RECT client{};
         GetClientRect(dialog, &client);
-        FillSolid(dc, client, kSettingsChrome);
+        FillSolid(dc, client, CurrentTheme(dialog).chrome);
         return TRUE;
     }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
         const HWND control = reinterpret_cast<HWND>(lParam);
         const HDC dc = reinterpret_cast<HDC>(wParam);
-        const COLORREF area = IsContentControl(dialog, control) ? kSettingsPanel : kSettingsChrome;
-        SetTextColor(dc, kSettingsText);
+        const SettingsTheme theme = CurrentTheme(dialog);
+        const COLORREF area = IsContentControl(dialog, control) ? theme.panel : theme.chrome;
+        SetTextColor(dc, theme.text);
         SetBkColor(dc, area);
         SetDCBrushColor(dc, area);
         return reinterpret_cast<INT_PTR>(GetStockObject(DC_BRUSH));
@@ -1375,22 +1481,24 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
     case WM_CTLCOLORSTATIC: {
         const HWND control = reinterpret_cast<HWND>(lParam);
         const HDC dc = reinterpret_cast<HDC>(wParam);
+        const SettingsTheme theme = CurrentTheme(dialog);
         const bool content = IsContentControl(dialog, control);
-        const COLORREF area = content ? kSettingsPanel : kSettingsChrome;
+        const COLORREF area = content ? theme.panel : theme.chrome;
         if (control == GetDlgItem(dialog, IDC_ABOUT_TITLE) ||
             control == GetDlgItem(dialog, IDC_ABOUT_BRIEF)) {
-            SetTextColor(dc, kSettingsAccent);
+            SetTextColor(dc, theme.accent);
         } else if (control == GetDlgItem(dialog, IDC_ABOUT_EMAIL_LINK) ||
             control == GetDlgItem(dialog, IDC_ABOUT_WEBSITE_LINK) ||
             control == GetDlgItem(dialog, IDC_SETTINGS_EMAIL_LINK) ||
             control == GetDlgItem(dialog, IDC_SETTINGS_WEBSITE_LINK) ||
             control == GetDlgItem(dialog, IDC_ABOUT_AUTHOR)) {
-            SetTextColor(dc, kSettingsAccent);
+            SetTextColor(dc, theme.accent);
         } else if (control == GetDlgItem(dialog, IDC_ML_HINT) ||
-            control == GetDlgItem(dialog, IDC_TOOL_HINT)) {
-            SetTextColor(dc, kSettingsMuted);
+            control == GetDlgItem(dialog, IDC_TOOL_HINT) ||
+            control == GetDlgItem(dialog, IDC_SKIN_HINT)) {
+            SetTextColor(dc, theme.muted);
         } else {
-            SetTextColor(dc, kSettingsText);
+            SetTextColor(dc, theme.text);
         }
         SetBkMode(dc, control == GetDlgItem(dialog, IDC_SHORTCUT_INFO) ? OPAQUE : TRANSPARENT);
         SetBkColor(dc, area);
@@ -1400,8 +1508,9 @@ INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT message, WPARAM wParam, LP
     case WM_CTLCOLORBTN: {
         const HWND control = reinterpret_cast<HWND>(lParam);
         const HDC dc = reinterpret_cast<HDC>(wParam);
-        const COLORREF area = IsContentControl(dialog, control) ? kSettingsPanel : kSettingsChrome;
-        SetTextColor(dc, kSettingsText);
+        const SettingsTheme theme = CurrentTheme(dialog);
+        const COLORREF area = IsContentControl(dialog, control) ? theme.panel : theme.chrome;
+        SetTextColor(dc, theme.text);
         SetBkColor(dc, area);
         SetBkMode(dc, TRANSPARENT);
         SetDCBrushColor(dc, area);

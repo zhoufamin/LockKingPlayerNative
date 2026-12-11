@@ -13,6 +13,12 @@ publish-native/
 *.zip
 *.sha256
 
+# Generated skin assets
+/native/skins.pack
+/skins/**/*.bmp
+/tools/__pycache__/
+*.pyc
+
 # Visual Studio and local tooling
 .vs/
 native/.vs/

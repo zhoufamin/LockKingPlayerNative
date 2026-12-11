@@ -20,5 +20,8 @@ std::wstring FormatTime(double seconds);
 std::wstring HResultMessage(HRESULT result);
 // 拖动对话框/窗口时吸附对齐到本进程播放器的主窗口与面板窗口边缘。
 void SnapRectToPlayerWindows(HWND self, RECT* moving);
+// 给控件加上手形光标：子类化后只拦截 WM_SETCURSOR，禁用状态的控件仍走原光标。
+// 重复调用同一窗口无副作用。
+void SubclassHandCursor(HWND window);
 
 } // namespace lockking::ui

@@ -55,6 +55,9 @@ struct SliderState {
     int levelCount = 0;
     // 平滑后的频谱能量：快攻慢放，让前端眼形随频谱峰值张开、回落。
     float energy = 0.0f;
+    // 皮肤配色；hasColors=false 时使用经典硬编码配色。
+    SliderColors colors;
+    bool hasColors = false;
 };
 
 SliderState* State(HWND hwnd) {
@@ -130,6 +133,10 @@ void UpdateFromMouse(HWND hwnd, SliderState& state, int x, int y) {
 
 void FillRoundedRectangle(HDC dc, const RECT& rect, COLORREF start, COLORREF end, int radius, bool vertical) {
     HRGN shape = CreateRoundRectRgn(rect.left, rect.top, rect.right + 1, rect.bottom + 1, radius, radius);
+    // GradientFill 在 32 位 DIB + 裁剪区下有时会静默失败，先用单色铺满圆角区域兜底。
+    const HBRUSH solid = CreateSolidBrush(start);
+    FillRgn(dc, shape, solid);
+    DeleteObject(solid);
     SelectClipRgn(dc, shape);
     FillGradient(dc, rect, start, end, vertical);
     SelectClipRgn(dc, nullptr);
@@ -164,14 +171,33 @@ void PaintSlider(HWND hwnd, const SliderState& state) {
     }
     const HGDIOBJ oldBitmap = SelectObject(dc, dib);
 
-    const HBRUSH background = CreateSolidBrush(state.vertical ? RGB(5, 24, 43) : SliderBackground);
-    FillRect(dc, &client, background);
-    DeleteObject(background);
+    bool skinBackground = false;
+    if (state.hasColors && state.colors.transparent) {
+        skinBackground = SendMessageW(GetParent(hwnd), WmSliderBackground,
+            reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(hwnd)) != 0;
+    }
+    if (!skinBackground) {
+        const COLORREF backColor = state.hasColors
+            ? state.colors.background
+            : (state.vertical ? RGB(5, 24, 43) : SliderBackground);
+        const HBRUSH background = CreateSolidBrush(backColor);
+        FillRect(dc, &client, background);
+        DeleteObject(background);
+    }
 
     const RECT thumb = ThumbRectangle(hwnd, state);
     const int radius = ThumbRadius(state);
     const bool enabled = IsWindowEnabled(hwnd) != FALSE;
-    const COLORREF inactive = enabled ? RGB(52, 88, 113) : RGB(69, 80, 88);
+    const COLORREF inactive = !enabled ? RGB(69, 80, 88)
+        : (state.hasColors ? state.colors.channel : RGB(52, 88, 113));
+    const COLORREF activeColor = !enabled ? RGB(120, 139, 150)
+        : (state.hasColors ? state.colors.active : RGB(82, 202, 232));
+    const COLORREF activeColor2 = !enabled ? RGB(96, 112, 122)
+        : (state.hasColors ? state.colors.active : RGB(31, 139, 196));
+    const COLORREF thumbColor = !enabled ? RGB(177, 189, 196)
+        : (state.hasColors ? state.colors.thumb : RGB(105, 216, 244));
+    const COLORREF thumbColor2 = !enabled ? RGB(125, 139, 147)
+        : (state.hasColors ? state.colors.thumb : RGB(34, 145, 205));
     if (state.vertical) {
         const int centerX = client.right / 2;
         RECT track{ centerX - 2, radius, centerX + 2,
@@ -182,14 +208,15 @@ void PaintSlider(HWND hwnd, const SliderState& state) {
         // 进度条下方铺一层贴近底色的底槽，只做背景，不抢彩条。
         const int trackHalf = state.volume ? 2 : 3;
         RECT track{ radius, centerY - trackHalf, std::max(radius, static_cast<int>(client.right) - radius), centerY + trackHalf };
-        // 底色和音量条下方的轨道颜色保持一致，两端也做成完整圆角。
-        const COLORREF trackBack = state.volume ? inactive : RGB(52, 88, 113);
+        // 轨道底槽：皮肤模式下播放/停止都用同一个主题暗色，保持一致。
+        const COLORREF trackBack = skinBackground && state.hasColors
+            ? state.colors.channel : inactive;
         FillRoundedRectangle(dc, track, trackBack, trackBack, trackHalf * 2, false);
         RECT active = track;
         active.right = std::max(active.left, (thumb.left + thumb.right) / 2);
         if (active.right > active.left) {
-            if (enabled && !state.volume) {
-                // 用频谱做进度条：填充段是一条横向迷你频谱，
+            if (enabled && !state.volume && (!state.hasColors || state.colors.useSpectrum)) {
+                // 经典模式：用频谱做进度条：填充段是一条横向迷你频谱，
                 // 每一列按对应频段的能量决定高度，配色和参考图一致。
                 const int startX = static_cast<int>(track.left);
                 const int headX = static_cast<int>(active.right);
@@ -220,8 +247,10 @@ void PaintSlider(HWND hwnd, const SliderState& state) {
                     // 只取最强的一个频段，让条身保持水平，不向上起伏。
                     const float half = 3.0f;
                     // 像第二个频谱一样持续向前推：整条色带缓慢、平滑地向右流动。
+                    // 用 64 位计数：GetTickCount 约每 49.7 天回绕一次，
+                    // 会让色带相位在那一刻跳变。
                     const float animationTime =
-                        static_cast<float>(GetTickCount() % 100000) / 1000.0f;
+                        static_cast<float>(GetTickCount64() % 100000) / 1000.0f;
                     const float phase = std::fmod(animationTime * 0.45f, 1.0f);
                     for (int x = startX; x < headX; ++x) {
                         const float base = std::clamp(
@@ -256,17 +285,13 @@ void PaintSlider(HWND hwnd, const SliderState& state) {
                     }
                 }
             } else {
-                FillRoundedRectangle(dc, active,
-                    enabled ? RGB(82, 202, 232) : RGB(120, 139, 150),
-                    enabled ? RGB(31, 139, 196) : RGB(96, 112, 122), 4, false);
+                FillRoundedRectangle(dc, active, activeColor, activeColor2, 4, false);
             }
         }
     }
 
     if (state.volume || state.vertical) {
-        FillRoundedRectangle(dc, thumb,
-            enabled ? RGB(105, 216, 244) : RGB(177, 189, 196),
-            enabled ? RGB(34, 145, 205) : RGB(125, 139, 147), radius * 2, true);
+        FillRoundedRectangle(dc, thumb, thumbColor, thumbColor2, radius * 2, true);
     }
 
     BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
@@ -465,6 +490,20 @@ HWND CreateSliderControl(HWND parent, int id, HINSTANCE instance, bool volumeSli
 
 HWND CreateEqualizerSliderControl(HWND parent, int id, HINSTANCE instance) {
     return CreateSliderWithMode(parent, id, instance, 2);
+}
+
+void SetSliderColors(HWND slider, const SliderColors* colors) {
+    SliderState* state = State(slider);
+    if (state == nullptr) {
+        return;
+    }
+    if (colors != nullptr) {
+        state->colors = *colors;
+        state->hasColors = true;
+    } else {
+        state->hasColors = false;
+    }
+    InvalidateRect(slider, nullptr, FALSE);
 }
 
 void SetSliderSpectrum(HWND slider, const float* levels, const float* peaks, int count) {

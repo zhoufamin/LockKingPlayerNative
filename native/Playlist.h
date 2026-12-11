@@ -13,6 +13,15 @@ enum class PlaybackMode : int {
     Shuffle = 3,
 };
 
+// 播放列表列：用于列标题点击排序与详情绘制。
+enum class PlaylistColumn : int {
+    Number = 0,
+    Title = 1,
+    Artist = 2,
+    Album = 3,
+    Duration = 4,
+};
+
 struct AudioTrack {
     std::uint64_t id = 0;
     std::wstring filePath;
@@ -46,6 +55,13 @@ public:
     void Clear() noexcept;
     void SortByName();
     void SortByPath();
+    // 按指定列排序；Number 列升序表示恢复当前顺序，降序表示反转。
+    void SortByColumn(PlaylistColumn column, bool ascending);
+    // 把 ids 中的曲目移动到 beforeId 之前；beforeId 为 0 时移动到末尾。
+    bool Reorder(const std::vector<std::uint64_t>& ids, std::uint64_t beforeId);
+    // 导入/导出 M3U、M3U8、PLS；返回导入或导出的曲目数，失败返回 -1。
+    int ImportPlaylist(const std::wstring& filePath);
+    int ExportPlaylist(const std::wstring& filePath) const;
     const AudioTrack* Next(PlaybackMode mode, bool natural) const;
     const AudioTrack* Previous() const noexcept;
 

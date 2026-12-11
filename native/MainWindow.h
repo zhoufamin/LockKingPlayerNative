@@ -25,6 +25,48 @@ namespace lockking {
 class MetadataWorker;
 class UpdateChecker;
 
+// 皮肤界面款式布局规格：以 96 DPI 逻辑像素描述窗口尺寸与各控件位置。
+// 每种款式给出一套不同的坐标表，实现窗口造型/控件重排的真正差异。
+struct SkinLayoutSpec {
+    int width = 270;
+    int height = 168;
+    int miniWidth = 200;
+    int miniHeight = 25;
+    int titleHeight = 24;
+    RECT brand{};
+    RECT screen{};
+    RECT info{};
+    RECT visual{};
+    RECT timeArea{};   // right = 数字右边界，top/bottom = 数字上下沿
+    RECT remaining{};
+    RECT status{};
+    RECT addFolder{};
+    RECT lyrics{};
+    RECT equalizer{};
+    RECT list{};
+    RECT minimize{};
+    RECT miniMode{};
+    RECT close{};
+    RECT seek{};
+    RECT play{};
+    RECT stop{};
+    RECT prev{};
+    RECT next{};
+    RECT mute{};
+    RECT volume{};
+    // 迷你模式
+    RECT mPlay{};
+    RECT mStop{};
+    RECT mPrev{};
+    RECT mNext{};
+    RECT mMute{};
+    RECT mMinimize{};      // 绘制图标
+    RECT mClose{};         // 绘制图标
+    RECT mMiniButton{};    // 控件
+    RECT mLyricsButton{};  // 控件
+    RECT mVisual{};
+};
+
 class MainWindow : public SettingsHost {
 public:
     MainWindow();
@@ -54,6 +96,13 @@ private:
     void LayoutPanel(HWND panel);
     int PlaylistVisibleCount() const;
     int PlaylistMaxTopIndex() const;
+    int PlaylistHeaderHeight() const;
+    RECT PlaylistListRect() const;
+    RECT PlaylistHeaderRect() const;
+    std::vector<RECT> PlaylistColumnRects() const;
+    int PlaylistColumnAt(POINT panelPoint) const;
+    void DrawPlaylistHeader(HDC dc, const RECT& client) const;
+    void SortPlaylistColumn(int column);
     RECT PlaylistScrollTrack() const;
     RECT PlaylistScrollThumb() const;
     void SetPlaylistTopIndex(int topIndex);
@@ -77,6 +126,7 @@ private:
     void ShowLogoMenu();
     void UpdateSpectrum();
     void DrawSpectrumVariant(HDC dc, const RECT& area, bool usingSkin);
+    void DrawIdleVisual(HDC dc, const RECT& area, const SkinManager::Palette& palette);
     void DrawSpectrumBars(HDC dc, const RECT& area);
     void DrawClassicPillars(HDC dc, const RECT& area, bool usingSkin);
     void DrawOscilloscope(HDC dc, const RECT& area);
@@ -86,12 +136,19 @@ private:
     void DeleteFonts();
     void Layout();
     void LayoutSkin();
+    // 当前皮肤款式对应的布局规格；经典界面返回默认经典横版规格。
+    SkinLayoutSpec CurrentSkinLayout() const;
+    // 皮肤款式的逻辑窗口尺寸（迷你/正常）。
+    void SkinWindowSize(int& width, int& height) const;
     void Paint();
+    bool PaintSliderBackground(HWND parent, HDC target, HWND slider);
     void PaintSkinMainContent(HDC dc);
     void DrawButton(const DRAWITEMSTRUCT& item);
+    bool PaintButtonSkinBackground(HDC dc, HWND button, const RECT& target);
     bool DrawFunctionIcon(HDC dc, const RECT& rect, UINT id, COLORREF color);
     void DrawListItem(const DRAWITEMSTRUCT& item) const;
     void UpdateTransportState();
+    void UpdateSliderColors();
     void RefreshPlaylist(bool selectCurrent = false);
     void UpdateTrackDurations();
     void LoadLyrics(const AudioTrack* track);
@@ -103,6 +160,9 @@ private:
 
     void ShowSettingsDialog();
     void TogglePlaylistSearch();
+    void ImportPlaylistDialog();
+    void ExportPlaylistDialog();
+    void FocusCurrentTrack();
     void OpenPlaylistSearchPopup();
     void ClosePlaylistSearchPopup();
     static INT_PTR CALLBACK SearchDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
@@ -124,6 +184,9 @@ private:
     void ApplyFullscreen() override;
     void ApplyLyricsFonts() override;
     void ApplyLyricsColors() override;
+    bool ApplySkin(const std::wstring& skinName) override;
+    bool IsSkinActive() const override;
+    SkinManager::Palette SkinPalette() const override;
     // 恢复全部默认设置，保留播放列表与媒体库目录。
     void ApplyAllDefaults() override;
     // 统一应用三种歌词的字号与颜色（含三色渐变），供各 Apply* 方法复用。
@@ -163,6 +226,10 @@ private:
     void ShowConvertDialog();
     void UpdatePlaylistTooltip(int item);
     void ShowPlaylistTooltip(int item);
+    void PositionTrackTooltip(const RECT& targetScreen);
+    void UpdateTitleTooltip(const POINT& clientPoint);
+    void ShowTitleTooltip();
+    void HideTitleTooltip();
     void UpdatePlaylistAddTooltipRect();
     void ExecutePlaylistCommand(int command);
     void OnPlaylistSearchChanged();
@@ -239,6 +306,8 @@ private:
     SavedWindowBounds lyricsBeforeMini_{};
 
     SkinManager skin_;
+    // 经典界面复用的按钮图标（与其他皮肤同款圆角图标，仅图标不含背景）。
+    SkinManager classicIcons_;
     Playlist playlist_;
     Playlist playbackQueue_;
     std::unique_ptr<MetadataWorker> metadataWorker_;
@@ -273,6 +342,11 @@ private:
     bool panelMoving_ = false;
     bool playlistScrollDragging_ = false;
     int playlistScrollGrabOffset_ = 0;
+    bool playlistDragPending_ = false;
+    bool playlistDragActive_ = false;
+    POINT playlistDragOrigin_{};
+    int playlistDragHoverIndex_ = -1;
+    std::vector<std::uint64_t> playlistDragIds_;
     int playlistPaintedTop_ = -1;
     int currentPlaylistIndex_ = 0;
     // 默认显示第一版的立柱频谱。
@@ -305,6 +379,9 @@ private:
     int hoveredPlaylistItem_ = -1;
     int tooltipPlaylistItem_ = -1;
     int pendingTrackTooltipItem_ = -1;
+    bool titleTipTracking_ = false;
+    UINT titleTipPending_ = 0;
+    UINT titleTipActive_ = 0;
     bool closing_ = false;
     bool firstRun_ = false;
     bool settingsSavedOnClose_ = false;

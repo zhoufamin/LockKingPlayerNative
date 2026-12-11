@@ -20,6 +20,9 @@
 #include <vector>
 
 namespace lockking {
+
+bool IsStorePackage();
+
 namespace {
 
 constexpr wchar_t PlayerSection[] = L"Player";
@@ -39,20 +42,6 @@ std::wstring LocalAppDataPath() {
         return path;
     }
     return {};
-}
-
-bool IsStorePackage() {
-    // Windows 7 没有此 API，因此动态解析，避免影响普通安装版启动。
-    using GetCurrentPackageFullName = LONG(WINAPI*)(UINT32*, PWSTR);
-    const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
-    const auto getPackageFullName = kernel32 != nullptr ?
-        reinterpret_cast<GetCurrentPackageFullName>(GetProcAddress(
-            kernel32, "GetCurrentPackageFullName")) : nullptr;
-    if (getPackageFullName == nullptr) {
-        return false;
-    }
-    UINT32 length = 0;
-    return getPackageFullName(&length, nullptr) == ERROR_INSUFFICIENT_BUFFER;
 }
 
 bool SameText(const std::wstring& left, const std::wstring& right) {
@@ -164,6 +153,20 @@ std::optional<SavedWindowBounds> ReadWindowBounds(const std::wstring& filePath, 
 
 } // namespace
 
+bool IsStorePackage() {
+    // Windows 7 没有此 API，因此动态解析，避免影响普通安装版启动。
+    using GetCurrentPackageFullName = LONG(WINAPI*)(UINT32*, PWSTR);
+    const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    const auto getPackageFullName = kernel32 != nullptr ?
+        reinterpret_cast<GetCurrentPackageFullName>(GetProcAddress(
+            kernel32, "GetCurrentPackageFullName")) : nullptr;
+    if (getPackageFullName == nullptr) {
+        return false;
+    }
+    UINT32 length = 0;
+    return getPackageFullName(&length, nullptr) == ERROR_INSUFFICIENT_BUFFER;
+}
+
 SettingsStore::SettingsStore() {
     std::wstring legacyDirectory = LocalAppDataPath();
     if (!legacyDirectory.empty() && legacyDirectory.back() != L'\\' && legacyDirectory.back() != L'/') {
@@ -212,6 +215,9 @@ AppSettings SettingsStore::LoadDefaults() const {
 AppSettings SettingsStore::LoadFrom(const std::wstring& filePath) const {
     try {
         AppSettings settings;
+        const std::wstring skin = ReadString(filePath, PlayerSection, L"Skin",
+            settings.skinName.c_str());
+        settings.skinName = IsBlank(skin) ? L"经典界面" : skin;
         settings.volume = std::clamp(ReadInt(filePath, PlayerSection, L"Volume", settings.volume), 0, 100);
         settings.isMuted = ReadInt(filePath, PlayerSection, L"IsMuted", 0) != 0;
         settings.fadeEnabled = ReadInt(filePath, PlayerSection, L"FadeEnabled", 0) != 0;
@@ -248,6 +254,10 @@ AppSettings SettingsStore::LoadFrom(const std::wstring& filePath) const {
         settings.alwaysOnTop = ReadInt(filePath, PlayerSection, L"AlwaysOnTop", 0) != 0;
         settings.equalizerEnabled = ReadInt(filePath, PlayerSection, L"EqEnabled", 0) != 0;
         settings.trackInfoPopup = ReadInt(filePath, PlayerSection, L"TrackInfoPopup", 1) != 0;
+        settings.playlistSortColumn = std::clamp(
+            ReadInt(filePath, PlayerSection, L"PlaylistSortColumn", 0), 0, 4);
+        settings.playlistSortAscending =
+            ReadInt(filePath, PlayerSection, L"PlaylistSortAscending", 1) != 0;
         for (std::size_t index = 0; index < settings.equalizerGains.size(); ++index) {
             const std::wstring key = L"EqGain" + std::to_wstring(index);
             settings.equalizerGains[index] = ParseGain(ReadString(filePath, PlayerSection, key.c_str(), L"0"));
@@ -426,6 +436,7 @@ void SettingsStore::Save(const AppSettings& settings) const {
         };
 
         appendSection(PlayerSection);
+        appendValue(L"Skin", settings.skinName);
         appendInt(L"Volume", settings.volume);
         appendInt(L"IsMuted", settings.isMuted ? 1 : 0);
         appendInt(L"FadeEnabled", settings.fadeEnabled ? 1 : 0);
@@ -444,6 +455,8 @@ void SettingsStore::Save(const AppSettings& settings) const {
         appendInt(L"AlwaysOnTop", settings.alwaysOnTop ? 1 : 0);
         appendInt(L"EqEnabled", settings.equalizerEnabled ? 1 : 0);
         appendInt(L"TrackInfoPopup", settings.trackInfoPopup ? 1 : 0);
+        appendInt(L"PlaylistSortColumn", settings.playlistSortColumn);
+        appendInt(L"PlaylistSortAscending", settings.playlistSortAscending ? 1 : 0);
         for (std::size_t index = 0; index < settings.equalizerGains.size(); ++index) {
             appendValue(L"EqGain" + std::to_wstring(index), FormatGain(settings.equalizerGains[index]));
         }

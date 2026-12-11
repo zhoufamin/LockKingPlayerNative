@@ -12,6 +12,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cwchar>
 #include <cwctype>
 #include <deque>
@@ -82,6 +83,169 @@ constexpr COLORREF PanelColor = RGB(10, 36, 59);
 constexpr COLORREF PanelTitleColor = RGB(15, 45, 72);
 constexpr COLORREF PanelBorderColor = RGB(43, 83, 113);
 
+// 颜色派生：amount>0 向白提亮，amount<0 向黑压暗；用于从皮肤主色生成网格线等辅色。
+COLORREF ShadeColor(COLORREF color, double amount) {
+    const auto channel = [amount](int value) -> int {
+        const double result = amount >= 0
+            ? value + (255 - value) * amount
+            : value * (1.0 + amount);
+        return (std::min)(255, (std::max)(0, static_cast<int>(result + 0.5)));
+    };
+    return RGB(channel(GetRValue(color)), channel(GetGValue(color)), channel(GetBValue(color)));
+}
+// 两色线性混合，t=0 取 a，t=1 取 b。
+COLORREF BlendColors(COLORREF a, COLORREF b, double t) {
+    const auto mix = [t](int av, int bv) -> int {
+        return static_cast<int>(av * (1.0 - t) + bv * t + 0.5);
+    };
+    return RGB(mix(GetRValue(a), GetRValue(b)),
+        mix(GetGValue(a), GetGValue(b)), mix(GetBValue(a), GetBValue(b)));
+}
+
+// 款式布局工厂：每套款式给出完全不同的窗口尺寸与控件排布，
+// 让皮肤切换时界面结构真正改变，而不只是换配色。
+SkinLayoutSpec MakeClassicLayout() {
+    SkinLayoutSpec s;
+    s.width = 270; s.height = 168; s.miniWidth = 200; s.miniHeight = 25; s.titleHeight = 24;
+    s.brand = { 32, 4, 127, 20 };
+    s.screen = { 7, 27, 263, 110 };
+    s.info = { 13, 32, 258, 46 };
+    s.visual = { 13, 51, 164, 106 };
+    s.timeArea = { 168, 47, 258, 78 };   // 右侧大号字体时间区
+    s.remaining = { 170, 80, 258, 93 };
+    s.status = { 170, 94, 258, 106 };
+    s.addFolder = { 131, 4, 148, 23 };
+    s.lyrics = { 150, 4, 167, 23 };
+    s.equalizer = { 169, 4, 186, 23 };
+    s.list = { 188, 4, 205, 23 };
+    s.minimize = { 212, 4, 229, 23 };
+    s.miniMode = { 230, 4, 247, 23 };
+    s.close = { 248, 4, 265, 23 };
+    s.seek = { 5, 114, 265, 125 };
+    s.play = { 12, 129, 44, 161 };
+    s.stop = { 50, 135, 72, 157 };
+    s.prev = { 76, 135, 98, 157 };
+    s.next = { 102, 135, 124, 157 };
+    s.mute = { 128, 135, 150, 157 };
+    s.volume = { 158, 138, 258, 151 };
+    s.mPlay = { 26, 3, 45, 23 }; s.mStop = { 48, 5, 64, 21 };
+    s.mPrev = { 70, 5, 86, 21 }; s.mNext = { 89, 5, 105, 21 }; s.mMute = { 111, 5, 127, 21 };
+    s.mMinimize = { 174, 1, 186, 11 }; s.mClose = { 186, 1, 198, 11 };
+    s.mMiniButton = { 174, 12, 186, 22 }; s.mLyricsButton = { 186, 12, 198, 22 };
+    s.mVisual = { 133, 2, 173, 23 };
+    return s;
+}
+
+// 宽屏款：屏幕更宽、显示区一分为二（左频谱 / 右信息），窗口 340x180。
+SkinLayoutSpec MakeWideLayout() {
+    SkinLayoutSpec s;
+    s.width = 340; s.height = 180; s.miniWidth = 240; s.miniHeight = 28; s.titleHeight = 26;
+    s.brand = { 36, 5, 150, 23 };
+    s.screen = { 8, 30, 332, 124 };
+    s.info = { 176, 36, 328, 54 };
+    s.visual = { 12, 58, 168, 120 };
+    s.timeArea = { 0, 58, 328, 72 };
+    s.remaining = { 176, 76, 328, 88 };
+    s.status = { 176, 92, 328, 106 };
+    s.addFolder = { 196, 5, 214, 24 };
+    s.lyrics = { 216, 5, 234, 24 };
+    s.equalizer = { 236, 5, 254, 24 };
+    s.list = { 256, 5, 274, 24 };
+    s.minimize = { 282, 5, 300, 24 };
+    s.miniMode = { 302, 5, 320, 24 };
+    s.close = { 322, 5, 340, 24 };
+    s.seek = { 6, 130, 334, 141 };
+    s.play = { 12, 146, 50, 176 };
+    s.stop = { 56, 151, 80, 172 };
+    s.prev = { 88, 151, 112, 172 };
+    s.next = { 120, 151, 144, 172 };
+    s.mute = { 152, 151, 176, 172 };
+    s.volume = { 186, 154, 330, 168 };
+    s.mPlay = { 30, 4, 52, 25 }; s.mStop = { 56, 7, 74, 23 };
+    s.mPrev = { 80, 7, 98, 23 }; s.mNext = { 104, 7, 122, 23 }; s.mMute = { 128, 7, 146, 23 };
+    s.mMinimize = { 204, 2, 218, 13 }; s.mClose = { 220, 2, 234, 13 };
+    s.mMiniButton = { 204, 15, 218, 26 }; s.mLyricsButton = { 220, 15, 234, 26 };
+    s.mVisual = { 152, 3, 200, 25 };
+    return s;
+}
+
+// 竖版款：屏幕在上、按钮网格在下，窗口 210x300。
+SkinLayoutSpec MakeVerticalLayout() {
+    SkinLayoutSpec s;
+    s.width = 210; s.height = 300; s.miniWidth = 200; s.miniHeight = 25; s.titleHeight = 24;
+    s.brand = { 32, 4, 120, 20 };
+    s.screen = { 7, 27, 203, 152 };
+    s.info = { 10, 32, 200, 46 };
+    s.visual = { 10, 52, 200, 120 };
+    s.timeArea = { 0, 60, 200, 74 };
+    s.remaining = { 108, 128, 200, 142 };
+    s.status = { 108, 140, 200, 150 };
+    s.addFolder = { 96, 4, 113, 23 };
+    s.lyrics = { 114, 4, 131, 23 };
+    s.equalizer = { 132, 4, 149, 23 };
+    s.list = { 150, 4, 167, 23 };
+    s.minimize = { 168, 4, 185, 23 };
+    s.miniMode = { 168, 27, 185, 46 };
+    s.close = { 186, 4, 203, 23 };
+    s.seek = { 6, 158, 204, 169 };
+    // 竖版：主播放键大按钮居中，其余五键两行网格。
+    s.play = { 80, 176, 130, 226 };
+    s.prev = { 14, 182, 70, 220 };
+    s.next = { 140, 182, 196, 220 };
+    s.stop = { 14, 232, 70, 268 };
+    s.mute = { 140, 232, 196, 268 };
+    s.volume = { 30, 276, 180, 292 };
+    s.mPlay = { 26, 3, 45, 23 }; s.mStop = { 48, 5, 64, 21 };
+    s.mPrev = { 70, 5, 86, 21 }; s.mNext = { 89, 5, 105, 21 }; s.mMute = { 111, 5, 127, 21 };
+    s.mMinimize = { 174, 1, 186, 11 }; s.mClose = { 186, 1, 198, 11 };
+    s.mMiniButton = { 174, 12, 186, 22 }; s.mLyricsButton = { 186, 12, 198, 22 };
+    s.mVisual = { 133, 2, 173, 23 };
+    return s;
+}
+
+// 紧凑条款：扁平长条、标题栏极窄，窗口 320x96。
+SkinLayoutSpec MakeCompactLayout() {
+    SkinLayoutSpec s;
+    s.width = 320; s.height = 96; s.miniWidth = 200; s.miniHeight = 25; s.titleHeight = 18;
+    s.brand = { 30, 2, 110, 16 };
+    s.screen = { 6, 20, 314, 58 };
+    s.info = { 10, 22, 150, 36 };
+    s.visual = { 10, 36, 150, 56 };
+    s.timeArea = { 0, 26, 310, 40 };
+    s.remaining = { 160, 24, 310, 38 };
+    s.status = { 160, 40, 310, 54 };
+    s.addFolder = { 150, 2, 165, 18 };
+    s.lyrics = { 166, 2, 181, 18 };
+    s.equalizer = { 182, 2, 197, 18 };
+    s.list = { 198, 2, 213, 18 };
+    s.minimize = { 272, 2, 289, 18 };
+    s.miniMode = { 290, 2, 307, 18 };
+    s.close = { 308, 2, 320, 18 };
+    s.seek = { 6, 62, 314, 71 };
+    s.play = { 10, 74, 38, 94 };
+    s.stop = { 42, 77, 62, 92 };
+    s.prev = { 66, 77, 86, 92 };
+    s.next = { 90, 77, 110, 92 };
+    s.mute = { 114, 77, 134, 92 };
+    s.volume = { 142, 79, 310, 91 };
+    s.mPlay = { 26, 3, 45, 23 }; s.mStop = { 48, 5, 64, 21 };
+    s.mPrev = { 70, 5, 86, 21 }; s.mNext = { 89, 5, 105, 21 }; s.mMute = { 111, 5, 127, 21 };
+    s.mMinimize = { 174, 1, 186, 11 }; s.mClose = { 186, 1, 198, 11 };
+    s.mMiniButton = { 174, 12, 186, 22 }; s.mLyricsButton = { 186, 12, 198, 22 };
+    s.mVisual = { 133, 2, 173, 23 };
+    return s;
+}
+
+SkinLayoutSpec MakeLayout(SkinManager::Layout layout) {
+    switch (layout) {
+    case SkinManager::Layout::Wide: return MakeWideLayout();
+    case SkinManager::Layout::Vertical: return MakeVerticalLayout();
+    case SkinManager::Layout::Compact: return MakeCompactLayout();
+    case SkinManager::Layout::Classic:
+    default: return MakeClassicLayout();
+    }
+}
+
 struct EqualizerPreset {
     const wchar_t* name;
     std::array<float, MediaEnginePlayer::EqualizerBandCount> gains;
@@ -105,7 +269,8 @@ const std::array<EqualizerPreset, 12> EqualizerPresets = { {
 UINT GetSystemDpiSafe() {
     using GetDpi = UINT(WINAPI*)();
     const HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    const auto getDpi = reinterpret_cast<GetDpi>(GetProcAddress(user32, "GetDpiForSystem"));
+    const auto getDpi = user32 != nullptr
+        ? reinterpret_cast<GetDpi>(GetProcAddress(user32, "GetDpiForSystem")) : nullptr;
     if (getDpi != nullptr) {
         return getDpi();
     }
@@ -123,6 +288,25 @@ int Width(const RECT& rect) {
 
 int Height(const RECT& rect) {
     return rect.bottom - rect.top;
+}
+
+// 取某显示器的工作区（去掉任务栏后的可用区域）；取不到时回退到系统主工作区。
+// 各处窗口定位/吸附/弹出位置的计算共用这一份，避免重复展开同一组调用。
+RECT WorkAreaForMonitor(HMONITOR monitor) {
+    MONITORINFO info{ sizeof(info) };
+    if (monitor != nullptr && GetMonitorInfoW(monitor, &info)) {
+        return info.rcWork;
+    }
+    RECT workArea{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+    return workArea;
+}
+
+// 在颜色各通道上加 amount（封顶 255），用于从皮肤底色派生略亮一档的背景。
+COLORREF LiftColor(COLORREF color, int amount) {
+    return RGB((std::min)(255, GetRValue(color) + amount),
+        (std::min)(255, GetGValue(color) + amount),
+        (std::min)(255, GetBValue(color) + amount));
 }
 
 bool IsExistingFile(const std::wstring& path) {
@@ -176,35 +360,16 @@ void MoveControl(HWND control, int x, int y, int width, int height) {
     }
 }
 
-constexpr wchar_t HandCursorPreviousProcProperty[] = L"LockKingHandCursorPreviousProc";
 constexpr wchar_t LyricsEditorPreviousProcProperty[] = L"LockKingLyricsEditorPreviousProc";
 constexpr wchar_t LyricsEditorSelfProperty[] = L"LockKingLyricsEditorSelf";
 
-LRESULT CALLBACK HandCursorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
-    if (message == WM_SETCURSOR && IsWindowEnabled(hwnd)) {
-        SetCursor(LoadCursorW(nullptr, IDC_HAND));
-        return TRUE;
-    }
-    const auto previous = reinterpret_cast<WNDPROC>(GetPropW(hwnd, HandCursorPreviousProcProperty));
-    return CallWindowProcW(previous, hwnd, message, wParam, lParam);
-}
-
-void SubclassHandCursor(HWND window) {
-    if (GetPropW(window, HandCursorPreviousProcProperty) != nullptr) {
-        return;
-    }
-    const LONG_PTR previous = GetWindowLongPtrW(window, GWLP_WNDPROC);
-    SetPropW(window, HandCursorPreviousProcProperty, reinterpret_cast<HANDLE>(previous));
-    SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HandCursorProc));
-}
-
 BOOL CALLBACK ComboChildCursorEnum(HWND child, LPARAM) {
-    SubclassHandCursor(child);
+    ui::SubclassHandCursor(child);
     return TRUE;
 }
 
 void UseHandCursorForCombo(HWND combo) {
-    SubclassHandCursor(combo);
+    ui::SubclassHandCursor(combo);
     EnumChildWindows(combo, ComboChildCursorEnum, 0);
 }
 
@@ -235,8 +400,8 @@ INT_PTR CALLBACK RenamePlaylistDialogProc(HWND dialog, UINT message, WPARAM wPar
         const auto* name = reinterpret_cast<const std::wstring*>(lParam);
         SetDlgItemTextW(dialog, IDC_PLAYLIST_NAME_EDIT, name->c_str());
         SendDlgItemMessageW(dialog, IDC_PLAYLIST_NAME_EDIT, EM_LIMITTEXT, 128, 0);
-        SubclassHandCursor(GetDlgItem(dialog, IDOK));
-        SubclassHandCursor(GetDlgItem(dialog, IDCANCEL));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDOK));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDCANCEL));
         const HWND edit = GetDlgItem(dialog, IDC_PLAYLIST_NAME_EDIT);
         SendMessageW(edit, EM_SETSEL, 0, -1);
         SetFocus(edit);
@@ -274,9 +439,9 @@ INT_PTR CALLBACK AboutDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARA
         const HICON icon = LoadIconW(AppInstance(), MAKEINTRESOURCEW(IDI_APP_ICON));
         SendMessageW(dialog, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
         SendMessageW(dialog, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
-        SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_WEBSITE));
-        SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_EMAIL));
-        SubclassHandCursor(GetDlgItem(dialog, IDOK));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_WEBSITE));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDC_ABOUT_EMAIL));
+        ui::SubclassHandCursor(GetDlgItem(dialog, IDOK));
         SetFocus(GetDlgItem(dialog, IDOK));
         return FALSE;
     }
@@ -322,6 +487,8 @@ struct ConvertDialogContext {
     std::atomic<bool> cancel{false};
     std::atomic<bool> running{false};
     std::atomic<bool> finished{false};
+    // 转换中用户要求关闭：等工作线程结束后再关闭对话框，避免 UI 线程阻塞 join。
+    bool closeWhenDone = false;
     std::mutex mutex;
     int successCount = 0;
     int failCount = 0;
@@ -458,6 +625,16 @@ void ConvertWorker(ConvertDialogContext* ctx) {
     if (comInitialized) {
         CoUninitialize();
     }
+}
+
+// 转换中请求取消并关闭：只置标志、禁用按钮，由完成消息关闭对话框，
+// 避免在 UI 线程 join 工作线程导致窗口“无响应”。
+void RequestConvertCancel(HWND dialog, ConvertDialogContext* ctx) {
+    ctx->cancel.store(true);
+    ctx->closeWhenDone = true;
+    SetDlgItemTextW(dialog, IDC_CONVERT_STATUS_TEXT, L"正在取消，请稍候...");
+    EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
+    EnableWindow(GetDlgItem(dialog, IDCANCEL), FALSE);
 }
 
 INT_PTR CALLBACK ConvertDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -597,9 +774,7 @@ INT_PTR CALLBACK ConvertDialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         }
         if (id == IDCANCEL) {
             if (ctx->running.load()) {
-                ctx->cancel.store(true);
-                SetDlgItemTextW(dialog, IDC_CONVERT_STATUS_TEXT, L"正在取消，请稍候...");
-                EnableWindow(GetDlgItem(dialog, IDCANCEL), FALSE);
+                RequestConvertCancel(dialog, ctx);
                 return TRUE;
             }
             ctx->cancel.store(true);
@@ -648,6 +823,10 @@ INT_PTR CALLBACK ConvertDialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
             fail = ctx->failCount;
             lastError = ctx->lastError;
         }
+        if (ctx->closeWhenDone) {
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
         SendMessageW(GetDlgItem(dialog, IDC_CONVERT_PROGRESS), PBM_SETPOS, 100, 0);
         std::wstring status = L"转换完成：成功 " + std::to_wstring(success) +
             L" 首，失败 " + std::to_wstring(fail) + L" 首";
@@ -664,6 +843,10 @@ INT_PTR CALLBACK ConvertDialogProc(HWND dialog, UINT message, WPARAM wParam, LPA
         return TRUE;
     }
     case WM_CLOSE: {
+        if (ctx->running.load()) {
+            RequestConvertCancel(dialog, ctx);
+            return TRUE;
+        }
         ctx->cancel.store(true);
         if (ctx->worker.joinable()) {
             ctx->worker.join();
@@ -1467,6 +1650,7 @@ MainWindow::~MainWindow() {
 bool MainWindow::Create(HINSTANCE instance) {
     instance_ = instance;
     dpi_ = GetSystemDpiSafe();
+    ApplySkin(settings_.skinName);
     icon_ = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP_ICON));
 
     WNDCLASSEXW windowClass{ sizeof(windowClass) };
@@ -1493,8 +1677,11 @@ bool MainWindow::Create(HINSTANCE instance) {
         return false;
     }
 
-    const int width = ui::Scale(270, dpi_);
-    const int height = ui::Scale(168, dpi_);
+    int logicalWidth = 0;
+    int logicalHeight = 0;
+    SkinWindowSize(logicalWidth, logicalHeight);
+    const int width = ui::Scale(logicalWidth, dpi_);
+    const int height = ui::Scale(logicalHeight, dpi_);
 
     RECT workArea{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
@@ -1598,6 +1785,92 @@ bool MainWindow::PreTranslateMessage(MSG& message) {
         playlistMouseTracking_ = false;
         hoveredPlaylistItem_ = -1;
         UpdatePlaylistTooltip(-1);
+    }
+
+    // 播放列表拖拽排序：按下时记录候选曲目，移动超过阈值后进入拖拽，松开时插入到目标位置。
+    if (message.hwnd == playlistBox_) {
+        if (message.message == WM_LBUTTONDOWN) {
+            const LRESULT hit = SendMessageW(playlistBox_, LB_ITEMFROMPOINT, 0, message.lParam);
+            if (HIWORD(hit) == 0) {
+                const int item = static_cast<int>(LOWORD(hit));
+                const LRESULT data = SendMessageW(playlistBox_, LB_GETITEMDATA, item, 0);
+                playlistDragPending_ = true;
+                playlistDragActive_ = false;
+                playlistDragHoverIndex_ = -1;
+                playlistDragIds_ = SelectedIds();
+                if (data != LB_ERR && std::find(playlistDragIds_.begin(), playlistDragIds_.end(),
+                    static_cast<std::uint64_t>(data)) == playlistDragIds_.end()) {
+                    playlistDragIds_.assign(1, static_cast<std::uint64_t>(data));
+                }
+                GetCursorPos(&playlistDragOrigin_);
+            }
+        } else if (message.message == WM_MOUSEMOVE && playlistDragPending_) {
+            POINT cursor{};
+            GetCursorPos(&cursor);
+            if (!playlistDragActive_ &&
+                (std::abs(cursor.x - playlistDragOrigin_.x) > ui::Scale(4, dpi_) ||
+                    std::abs(cursor.y - playlistDragOrigin_.y) > ui::Scale(4, dpi_))) {
+                playlistDragActive_ = true;
+                SetCapture(playlistBox_);
+            }
+            if (playlistDragActive_) {
+                const int edge = ui::Scale(14, dpi_);
+                const int mouseY = GET_Y_LPARAM(message.lParam);
+                RECT client{};
+                GetClientRect(playlistBox_, &client);
+                const int top = static_cast<int>(SendMessageW(playlistBox_, LB_GETTOPINDEX, 0, 0));
+                if (mouseY < edge) {
+                    SetPlaylistTopIndex(top - 1);
+                } else if (mouseY > client.bottom - edge) {
+                    SetPlaylistTopIndex(top + 1);
+                }
+                const LRESULT hit = SendMessageW(playlistBox_, LB_ITEMFROMPOINT, 0, message.lParam);
+                const int item = HIWORD(hit) == 0 ? static_cast<int>(LOWORD(hit)) : -1;
+                if (item != playlistDragHoverIndex_) {
+                    playlistDragHoverIndex_ = item;
+                    InvalidateRect(playlistBox_, nullptr, FALSE);
+                }
+                return true;
+            }
+        } else if (message.message == WM_LBUTTONUP && playlistDragPending_) {
+            if (playlistDragActive_) {
+                const int count = static_cast<int>(SendMessageW(playlistBox_, LB_GETCOUNT, 0, 0));
+                const LRESULT hit = SendMessageW(playlistBox_, LB_ITEMFROMPOINT, 0, message.lParam);
+                int target = HIWORD(hit) == 0 ? static_cast<int>(LOWORD(hit)) : -1;
+                std::uint64_t beforeId = 0;
+                if (target >= 0 && target < count) {
+                    beforeId = static_cast<std::uint64_t>(
+                        SendMessageW(playlistBox_, LB_GETITEMDATA, target, 0));
+                    // 落在被拖拽曲目上时，继续向后寻找第一个未拖拽的目标；找不到则追加到末尾。
+                    while (beforeId != 0 && std::find(playlistDragIds_.begin(), playlistDragIds_.end(),
+                        beforeId) != playlistDragIds_.end()) {
+                        ++target;
+                        if (target >= count) {
+                            beforeId = 0;
+                            break;
+                        }
+                        beforeId = static_cast<std::uint64_t>(
+                            SendMessageW(playlistBox_, LB_GETITEMDATA, target, 0));
+                    }
+                }
+                const bool changed = playlist_.Reorder(playlistDragIds_, beforeId);
+                if (GetCapture() == playlistBox_) {
+                    ReleaseCapture();
+                }
+                playlistDragPending_ = false;
+                playlistDragActive_ = false;
+                playlistDragHoverIndex_ = -1;
+                playlistDragIds_.clear();
+                if (changed) {
+                    RefreshPlaylist(false);
+                    InvalidateRect(playlistBox_, nullptr, FALSE);
+                    SaveSettingsNow();
+                }
+                return true;
+            }
+            playlistDragPending_ = false;
+            playlistDragIds_.clear();
+        }
     }
 
     if (message.message == WM_MOUSEWHEEL &&
@@ -1743,12 +2016,19 @@ bool MainWindow::SetHandCursorForClickableArea(HWND source) {
             return useHand();
         }
         if (source == playlistWindow_) {
-            if (point.y >= 0 && point.y < ui::Scale(20, dpi_) &&
-                point.x >= 0 && point.x < ui::Scale(22, dpi_)) {
+            const RECT header = PlaylistHeaderRect();
+            if (PtInRect(&header, point)) {
                 return useHand();
             }
-            if (point.x >= 0 && point.x < ui::Scale(64, dpi_) && point.y >= ui::Scale(20, dpi_)) {
-                const int index = (point.y - ui::Scale(20, dpi_)) / ui::Scale(22, dpi_);
+            // 标题栏左侧图标：+(0..22) 新建列表、放大镜(22..44) 搜索歌曲、i(44..70) 歌曲信息弹窗。
+            // 三处都是点击区，鼠标移上去都应显示小手光标。
+            if (point.y >= 0 && point.y < ui::Scale(20, dpi_) &&
+                point.x >= 0 && point.x < ui::Scale(70, dpi_)) {
+                return useHand();
+            }
+            const int sidebarTop = skin_.IsLoaded() ? ui::Scale(24, dpi_) : ui::Scale(20, dpi_);
+            if (point.x >= 0 && point.x < ui::Scale(64, dpi_) && point.y >= sidebarTop) {
+                const int index = (point.y - sidebarTop) / ui::Scale(22, dpi_);
                 if (index >= 0 && index < static_cast<int>(settings_.playlists.size())) {
                     return useHand();
                 }
@@ -1839,6 +2119,18 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
             if (hwnd == self->playlistWindow_ && point.x >= 0 && point.x < ui::Scale(70, self->dpi_)) {
                 return HTCLIENT;
             }
+            // 图钉(置顶)区和关闭区都按客户区处理，让点击进入 WM_LBUTTONDOWN；
+            // 皮肤模式下歌词/播放列表的图钉命中区左扩到 right-40，图标仍画在 right-27..right-10。
+            if (self->skin_.IsLoaded() &&
+                (hwnd == self->lyricsWindow_ || hwnd == self->playlistWindow_) &&
+                point.x >= client.right - ui::Scale(40, self->dpi_) &&
+                point.x < client.right) {
+                return HTCLIENT;
+            }
+            if (self->skin_.IsLoaded() && hwnd == self->equalizerWindow_ &&
+                point.x >= client.right - ui::Scale(22, self->dpi_)) {
+                return HTCLIENT;
+            }
             return point.x >= client.right - ui::Scale(22, self->dpi_) ? HTCLIENT : HTCAPTION;
         }
         return HTCLIENT;
@@ -1870,12 +2162,36 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
         }
         RECT client{};
         GetClientRect(hwnd, &client);
-        if (y < ui::Scale(20, self->dpi_) && x >= client.right - ui::Scale(22, self->dpi_)) {
+        // 皮肤模式歌词/播放列表右上角的“人头”图标就是关闭按钮：绘制于 right-27..right-10, y=4..23。
+        // 点击热区往左扩展到 right-40，点在人头图标及其左侧都能关闭窗口。
+        if (self->skin_.IsLoaded() &&
+            (hwnd == self->lyricsWindow_ || hwnd == self->playlistWindow_) &&
+            x >= client.right - ui::Scale(40, self->dpi_) &&
+            x < client.right - ui::Scale(10, self->dpi_) &&
+            y >= ui::Scale(4, self->dpi_) && y < ui::Scale(23, self->dpi_)) {
             if (hwnd == self->playlistWindow_ && self->playlistSearchActive_) {
                 self->ClosePlaylistSearchPopup();
             }
             ShowWindow(hwnd, SW_HIDE);
             return 0;
+        }
+        // 关闭图标：皮肤模式下只有均衡器画了 right-22..right-5 (y=4..23) 的图片关闭图标；
+        // 皮肤模式的歌词/播放列表用上面的“人头”图标关闭，这里不再另设关闭区，避免重复。
+        // 经典模式三面板都画 right-22..right (y=0..20) 的文字 ×。点击区与图标一一对应。
+        if (!self->skin_.IsLoaded() || hwnd == self->equalizerWindow_) {
+            const bool skinClose = self->skin_.IsLoaded();
+            const int closeLeft = client.right - ui::Scale(22, self->dpi_);
+            const int closeRight = skinClose
+                ? client.right - ui::Scale(5, self->dpi_) : client.right;
+            const int closeTop = skinClose ? ui::Scale(4, self->dpi_) : 0;
+            const int closeBottom = skinClose ? ui::Scale(23, self->dpi_) : ui::Scale(20, self->dpi_);
+            if (x >= closeLeft && x < closeRight && y >= closeTop && y < closeBottom) {
+                if (hwnd == self->playlistWindow_ && self->playlistSearchActive_) {
+                    self->ClosePlaylistSearchPopup();
+                }
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
         }
         if (hwnd == self->playlistWindow_ && y >= 0 && y < ui::Scale(20, self->dpi_) &&
             x >= ui::Scale(22, self->dpi_) && x < ui::Scale(44, self->dpi_)) {
@@ -1897,9 +2213,21 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
             self->CreatePlaylist();
             return 0;
         }
+        if (hwnd == self->playlistWindow_) {
+            const POINT point{ x, y };
+            const RECT header = self->PlaylistHeaderRect();
+            if (PtInRect(&header, point)) {
+                const int column = self->PlaylistColumnAt(point);
+                if (column >= 0) {
+                    self->SortPlaylistColumn(column);
+                }
+                return 0;
+            }
+        }
         if (hwnd == self->playlistWindow_ && x >= 0 && x < ui::Scale(64, self->dpi_) &&
-            y >= ui::Scale(20, self->dpi_)) {
-            const int index = (y - ui::Scale(20, self->dpi_)) / ui::Scale(22, self->dpi_);
+            y >= (self->skin_.IsLoaded() ? ui::Scale(24, self->dpi_) : ui::Scale(20, self->dpi_))) {
+            const int sidebarTop = self->skin_.IsLoaded() ? ui::Scale(24, self->dpi_) : ui::Scale(20, self->dpi_);
+            const int index = (y - sidebarTop) / ui::Scale(22, self->dpi_);
             if (index >= 0 && index < static_cast<int>(self->settings_.playlists.size())) {
                 self->SwitchPlaylist(index);
             }
@@ -2025,14 +2353,7 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
         }
         RECT mainBounds{};
         GetWindowRect(self->hwnd_, &mainBounds);
-        HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO monitorInfo{ sizeof(monitorInfo) };
-        RECT workArea{};
-        if (!GetMonitorInfoW(monitor, &monitorInfo)) {
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-        } else {
-            workArea = monitorInfo.rcWork;
-        }
+        const RECT workArea = WorkAreaForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
         const int threshold = ui::Scale(12, self->dpi_);
         const auto snap = [threshold](int value, const std::vector<int>& candidates) {
             int result = value;
@@ -2193,6 +2514,10 @@ LRESULT CALLBACK MainWindow::PanelProc(HWND hwnd, UINT message, WPARAM wParam, L
         self->PaintPanel(hwnd);
         return 0;
 
+    case ui::WmSliderBackground:
+        return self->PaintSliderBackground(hwnd, reinterpret_cast<HDC>(wParam),
+            reinterpret_cast<HWND>(lParam)) ? TRUE : FALSE;
+
     case WM_ERASEBKGND:
         return 1;
 
@@ -2257,7 +2582,8 @@ void MainWindow::ShowInitialPanels() {
     if (closing_) {
         return;
     }
-    if (!updateChecker_) {
+    // MSIX / Store 版由商店统一更新，不检查也不提示升级。
+    if (!updateChecker_ && !IsStorePackage()) {
         updateChecker_ = std::make_unique<UpdateChecker>(hwnd_);
     }
     std::array<bool, 3> visible{ true, true, firstRun_ };
@@ -2290,14 +2616,8 @@ void MainWindow::ShowInitialPanels() {
             GetWindowRect(hwnd_, &current);
             const RECT desired{ *settings_.miniWindowX, *settings_.miniWindowY,
                 *settings_.miniWindowX + Width(current), *settings_.miniWindowY + Height(current) };
-            HMONITOR miniMonitor = MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST);
-            MONITORINFO miniInfo{ sizeof(miniInfo) };
-            RECT workArea{};
-            if (miniMonitor != nullptr && GetMonitorInfoW(miniMonitor, &miniInfo)) {
-                workArea = miniInfo.rcWork;
-            } else {
-                SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-            }
+            const RECT workArea = WorkAreaForMonitor(
+                MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST));
             const int x = std::clamp<int>(desired.left, workArea.left,
                 std::max(workArea.left, workArea.right - Width(current)));
             const int y = std::clamp<int>(desired.top, workArea.top,
@@ -2547,14 +2867,8 @@ void MainWindow::DestroyPanelWindows() {
 bool MainWindow::CreatePanelWindows() {
     RECT mainBounds{};
     GetWindowRect(hwnd_, &mainBounds);
-    HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO monitorInfo{ sizeof(monitorInfo) };
-    RECT workArea{};
-    if (!GetMonitorInfoW(monitor, &monitorInfo)) {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-    } else {
-        workArea = monitorInfo.rcWork;
-    }
+    const HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    const RECT workArea = WorkAreaForMonitor(monitor);
 
     const auto createPanel = [&](PanelKind kind, const wchar_t* title, int logicalWidth, int logicalHeight) -> HWND {
         const SavedWindowBounds* saved = nullptr;
@@ -2743,10 +3057,20 @@ void MainWindow::LayoutPanel(HWND panel) {
     RECT client{};
     GetClientRect(panel, &client);
     if (panel == playlistWindow_ && playlistBox_ != nullptr) {
+        const int header = PlaylistHeaderHeight();
         if (skin_.IsLoaded()) {
-            MoveControl(playlistBox_, ui::Scale(7, dpi_), ui::Scale(51, dpi_),
-                std::max(0L, client.right - static_cast<LONG>(ui::Scale(14, dpi_))),
-                std::max(0L, client.bottom - static_cast<LONG>(ui::Scale(58, dpi_))));
+            // 皮肤模式同样保留左侧播放列表栏与右侧滚动条轨道。
+            const int sidebarWidth = ui::Scale(64, dpi_);
+            const int border = ui::Scale(4, dpi_);
+            const int scrollWidth = ui::Scale(10, dpi_);
+            const int scrollGap = ui::Scale(2, dpi_);
+            const int listLeft = sidebarWidth;
+            const int listWidth = static_cast<int>(std::max(0L,
+                client.right - static_cast<LONG>(sidebarWidth + border + scrollWidth + scrollGap)));
+            const int titleArea = ui::Scale(24, dpi_);
+            MoveControl(playlistBox_, listLeft, titleArea + header,
+                listWidth,
+                std::max(0L, client.bottom - static_cast<LONG>(titleArea + ui::Scale(7, dpi_) + header)));
         } else {
             const int titleHeight = ui::Scale(20, dpi_);
             const int border = ui::Scale(4, dpi_);
@@ -2755,8 +3079,8 @@ void MainWindow::LayoutPanel(HWND panel) {
             const int sidebarWidth = ui::Scale(64, dpi_);
             const int listWidth = static_cast<int>(std::max(0L,
                 client.right - static_cast<LONG>(sidebarWidth + border + scrollWidth + scrollGap)));
-            MoveControl(playlistBox_, sidebarWidth, titleHeight, listWidth,
-                std::max(0L, client.bottom - static_cast<LONG>(titleHeight + border)));
+            MoveControl(playlistBox_, sidebarWidth, titleHeight + header, listWidth,
+                std::max(0L, client.bottom - static_cast<LONG>(titleHeight + border + header)));
         }
     } else if (panel == equalizerWindow_) {
         LayoutEqualizer();
@@ -2788,6 +3112,150 @@ int MainWindow::PlaylistVisibleCount() const {
     return std::max(1, static_cast<int>(client.bottom) / std::max(1, itemHeight));
 }
 
+int MainWindow::PlaylistHeaderHeight() const {
+    return ui::Scale(20, dpi_);
+}
+
+RECT MainWindow::PlaylistListRect() const {
+    // 列表框相对播放列表面板客户区的位置。面板是无边框弹出窗口，
+    // 两者屏幕坐标相减即为面板客户区坐标。
+    RECT result{};
+    if (playlistBox_ == nullptr || playlistWindow_ == nullptr) {
+        return result;
+    }
+    RECT panel{};
+    GetWindowRect(playlistBox_, &result);
+    GetWindowRect(playlistWindow_, &panel);
+    OffsetRect(&result, -panel.left, -panel.top);
+    return result;
+}
+
+RECT MainWindow::PlaylistHeaderRect() const {
+    RECT result = PlaylistListRect();
+    if (result.right <= result.left) {
+        return RECT{};
+    }
+    const int header = PlaylistHeaderHeight();
+    result.bottom = result.top;
+    result.top -= header;
+    return result;
+}
+
+std::vector<RECT> MainWindow::PlaylistColumnRects() const {
+    RECT client{};
+    if (playlistBox_ != nullptr) {
+        GetClientRect(playlistBox_, &client);
+    }
+    const int width = client.right;
+    const int height = client.bottom;
+    std::vector<RECT> rects(5);
+    if (width <= 0) {
+        return rects;
+    }
+    const int numberRight = ui::Scale(30, dpi_);
+    const int durationWidth = ui::Scale(54, dpi_);
+    const int rightMargin = ui::Scale(6, dpi_);
+    const int durationLeft = std::max(numberRight, width - durationWidth);
+    const int available = std::max(0, durationLeft - numberRight);
+    rects[0] = RECT{ 0, 0, numberRight, height };
+    rects[4] = RECT{ durationLeft, 0, std::max(durationLeft, width - rightMargin), height };
+    if (available <= 0) {
+        return rects;
+    }
+    const bool showArtist = available >= ui::Scale(220, dpi_);
+    const bool showAlbum = available >= ui::Scale(360, dpi_);
+    if (!showArtist) {
+        rects[1] = RECT{ numberRight, 0, durationLeft, height };
+    } else if (!showAlbum) {
+        const int split = numberRight + available * 62 / 100;
+        rects[1] = RECT{ numberRight, 0, split, height };
+        rects[2] = RECT{ split, 0, durationLeft, height };
+    } else {
+        const int artistLeft = numberRight + available * 46 / 100;
+        const int albumLeft = numberRight + available * 73 / 100;
+        rects[1] = RECT{ numberRight, 0, artistLeft, height };
+        rects[2] = RECT{ artistLeft, 0, albumLeft, height };
+        rects[3] = RECT{ albumLeft, 0, durationLeft, height };
+    }
+    return rects;
+}
+
+int MainWindow::PlaylistColumnAt(POINT panelPoint) const {
+    const RECT header = PlaylistHeaderRect();
+    if (header.right <= header.left || !PtInRect(&header, panelPoint)) {
+        return -1;
+    }
+    const int localX = panelPoint.x - header.left;
+    const auto rects = PlaylistColumnRects();
+    for (int column = 0; column < static_cast<int>(rects.size()); ++column) {
+        const RECT& rect = rects[static_cast<std::size_t>(column)];
+        if (rect.right > rect.left && localX >= rect.left && localX < rect.right) {
+            return column;
+        }
+    }
+    return -1;
+}
+
+void MainWindow::DrawPlaylistHeader(HDC dc, const RECT& client) const {
+    RECT header = PlaylistHeaderRect();
+    if (header.right <= header.left || header.bottom <= header.top) {
+        return;
+    }
+    const SkinManager::Palette& palette = skin_.CurrentPalette();
+    const COLORREF background = skin_.IsLoaded() ? palette.background : PanelTitleColor;
+    const COLORREF muted = skin_.IsLoaded() ? palette.muted : RGB(166, 218, 239);
+    const COLORREF accent = skin_.IsLoaded() ? palette.accent : TitleIconColor;
+    const HBRUSH brush = CreateSolidBrush(background);
+    // 表头背景铺满整行到面板右边缘：原来只填到列表框右缘，
+    // 导致“时长”右侧的滚动轨道区露出面板底色，形成一块深色长方形。
+    RECT headerFill = header;
+    headerFill.right = client.right;
+    FillRect(dc, &headerFill, brush);
+    DeleteObject(brush);
+    HPEN linePen = CreatePen(PS_SOLID, 1, skin_.IsLoaded() ? palette.border : PanelBorderColor);
+    const HGDIOBJ oldPen = SelectObject(dc, linePen);
+    // 横线从列标题左端一直连到面板右边缘（含右侧滚动条轨道区），
+    // 避免“时长”之后出现一段断开的空白。
+    MoveToEx(dc, header.left, header.bottom - 1, nullptr);
+    LineTo(dc, client.right, header.bottom - 1);
+    SelectObject(dc, oldPen);
+    DeleteObject(linePen);
+
+    const wchar_t* labels[] = { L"#", L"标题", L"歌手", L"专辑", L"时长" };
+    const auto rects = PlaylistColumnRects();
+    for (int column = 0; column < static_cast<int>(rects.size()); ++column) {
+        const RECT& rect = rects[static_cast<std::size_t>(column)];
+        if (rect.right <= rect.left) {
+            continue;
+        }
+        RECT text{ header.left + rect.left + ui::Scale(3, dpi_), header.top,
+            header.left + rect.right - ui::Scale(3, dpi_), header.bottom };
+        std::wstring label = labels[column];
+        if (column == settings_.playlistSortColumn) {
+            label += settings_.playlistSortAscending ? L" ↑" : L" ↓";
+        }
+        const UINT format = (column == static_cast<int>(PlaylistColumn::Duration) ? DT_RIGHT : DT_LEFT) |
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS;
+        ui::DrawText(dc, label, smallFont_, text,
+            column == settings_.playlistSortColumn ? accent : muted, format);
+    }
+}
+
+void MainWindow::SortPlaylistColumn(int column) {
+    if (column < 0 || column > static_cast<int>(PlaylistColumn::Duration)) {
+        return;
+    }
+    const bool ascending = !(settings_.playlistSortColumn == column && settings_.playlistSortAscending);
+    settings_.playlistSortColumn = column;
+    settings_.playlistSortAscending = ascending;
+    playlist_.SortByColumn(static_cast<PlaylistColumn>(column), ascending);
+    RefreshPlaylist(true);
+    if (playlistWindow_ != nullptr) {
+        InvalidateRect(playlistWindow_, nullptr, FALSE);
+    }
+    SaveSettingsNow();
+}
+
 int MainWindow::PlaylistMaxTopIndex() const {
     if (playlistBox_ == nullptr) {
         return 0;
@@ -2802,11 +3270,12 @@ RECT MainWindow::PlaylistScrollTrack() const {
     }
     RECT client{};
     GetClientRect(playlistWindow_, &client);
-    const int border = ui::Scale(4, dpi_);
     const int width = ui::Scale(10, dpi_);
-    const int top = ui::Scale(20, dpi_); // 标题栏（搜索框展开时位于标题行内）
-    return RECT{ client.right - border - width, top,
-        client.right - border, std::max(top, static_cast<int>(client.bottom) - border) };
+    // 滚动轨道从列表顶部（列标题行底边）开始，顶边直接取列表框的实际位置，
+    // 与表头横线（列表顶边上方 1px）共用同一基准，滑块任何情况下都不会越过横线。
+    const int top = std::max(0, static_cast<int>(PlaylistListRect().top));
+    return RECT{ client.right - width, top,
+        client.right, std::max(top, static_cast<int>(client.bottom) - ui::Scale(4, dpi_)) };
 }
 
 RECT MainWindow::PlaylistScrollThumb() const {
@@ -2843,13 +3312,13 @@ void MainWindow::LayoutEqualizer() {
     }
     RECT client{};
     GetClientRect(equalizerWindow_, &client);
-    MoveControl(equalizerEnabledButton_, ui::Scale(10, dpi_), ui::Scale(29, dpi_),
-        ui::Scale(13, dpi_), ui::Scale(13, dpi_));
+    MoveControl(equalizerEnabledButton_, ui::Scale(9, dpi_), ui::Scale(28, dpi_),
+        ui::Scale(16, dpi_), ui::Scale(16, dpi_));
     // 加宽预设下拉框，保证「原始（平坦）」等较长名称完整显示。
     MoveControl(equalizerPresetCombo_, ui::Scale(28, dpi_), ui::Scale(26, dpi_),
         ui::Scale(140, dpi_), ui::Scale(200, dpi_));
-    MoveControl(equalizerResetButton_, ui::Scale(176, dpi_), ui::Scale(27, dpi_),
-        ui::Scale(16, dpi_), ui::Scale(16, dpi_));
+    MoveControl(equalizerResetButton_, ui::Scale(174, dpi_), ui::Scale(26, dpi_),
+        ui::Scale(18, dpi_), ui::Scale(18, dpi_));
     const int sliderTop = ui::Scale(56, dpi_);
     const int sliderHeight = ui::Scale(78, dpi_);
     const int sliderWidth = ui::Scale(12, dpi_);
@@ -3056,8 +3525,11 @@ void MainWindow::PaintPanel(HWND panel) {
     HBITMAP bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
     const HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
     if (miniMode_ && panel == lyricsWindow_) {
-        ui::FillGradient(dc, client, PanelColor, PanelColor, true);
-        HPEN borderPen = CreatePen(PS_SOLID, 1, PanelBorderColor);
+        // 桌面歌词背景与边框跟随皮肤；歌词文字仍用用户自定义渐变色。
+        const COLORREF deskBack = skin_.IsLoaded() ? skin_.CurrentPalette().background : PanelColor;
+        const COLORREF deskBorder = skin_.IsLoaded() ? skin_.CurrentPalette().border : PanelBorderColor;
+        ui::FillGradient(dc, client, deskBack, deskBack, true);
+        HPEN borderPen = CreatePen(PS_SOLID, 1, deskBorder);
         const HGDIOBJ oldPen = SelectObject(dc, borderPen);
         const HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
         Rectangle(dc, 0, 0, client.right, client.bottom);
@@ -3080,9 +3552,11 @@ void MainWindow::PaintPanel(HWND panel) {
     bool panelSkinPainted = false;
     if (skin_.IsLoaded()) {
         if (panel == playlistWindow_) {
-            ui::FillGradient(dc, client, RGB(0, 0, 0), RGB(0, 0, 0), true);
-            RECT header{ 0, 0, client.right, ui::Scale(51, dpi_) };
-            panelSkinPainted = skin_.DrawRegion(panelSkin, dc, header, RECT{ 0, 0, 270, 51 });
+            // 整块底色用皮肤背景色，避免右侧滚动条轨道区和列表底部露出纯黑。
+            const COLORREF panelBack = skin_.CurrentPalette().background;
+            ui::FillGradient(dc, client, panelBack, panelBack, true);
+            RECT header{ 0, 0, client.right, ui::Scale(24, dpi_) };
+            panelSkinPainted = skin_.DrawRegion(panelSkin, dc, header, RECT{ 0, 0, 270, 24 });
         } else if (panel == lyricsWindow_) {
             RECT header{ 0, 0, client.right, ui::Scale(24, dpi_) };
             RECT body{ 0, ui::Scale(24, dpi_), client.right, client.bottom };
@@ -3147,16 +3621,71 @@ void MainWindow::PaintPanel(HWND panel) {
     }
 
     if (skin_.IsLoaded()) {
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        wchar_t title[128]{};
+        GetWindowTextW(panel, title, _countof(title));
+        const int titleHeight = ui::Scale(panel == playlistWindow_ ? 24 : 20, dpi_);
+        const int titleLeft = ui::Scale(panel == playlistWindow_ ? 76 : 8, dpi_);
+        const int titleRight = client.right - ui::Scale(
+            panel == equalizerWindow_ ? 25 : 45, dpi_);
+        RECT titleRect{ titleLeft, 0, titleRight, titleHeight };
+        ui::DrawText(dc, title, boldFont_, titleRect, palette.text,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        if (panel == playlistWindow_) {
+            // 标题栏工具按钮：新建列表(+)、搜索(放大镜)、歌曲信息(i)。
+            // 点击区与 tooltip 区均为 x0-70 / y0-20，这里补齐对应绘制。
+            const int buttonHeight = ui::Scale(20, dpi_);
+            const int cy = buttonHeight / 2;
+            const COLORREF idle = palette.muted;
+            const COLORREF active = palette.accent;
+            const int penWidth = std::max(1, ui::Scale(1, dpi_));
+
+            RECT addRect{ 0, 0, ui::Scale(22, dpi_), buttonHeight };
+            ui::DrawText(dc, L"+", titleFont_, addRect, idle,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+
+            const int searchCx = ui::Scale(33, dpi_);
+            const int searchRadius = ui::Scale(4, dpi_);
+            const COLORREF searchColor = playlistSearchActive_ ? active : idle;
+            HPEN searchPen = CreatePen(PS_SOLID, penWidth, searchColor);
+            const HGDIOBJ oldSearchPen = SelectObject(dc, searchPen);
+            const HGDIOBJ oldSearchBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+            Ellipse(dc, searchCx - searchRadius, cy - searchRadius,
+                searchCx + searchRadius, cy + searchRadius);
+            MoveToEx(dc, searchCx + searchRadius - ui::Scale(1, dpi_),
+                cy + searchRadius - ui::Scale(1, dpi_), nullptr);
+            LineTo(dc, searchCx + searchRadius + ui::Scale(2, dpi_),
+                cy + searchRadius + ui::Scale(2, dpi_));
+            SelectObject(dc, oldSearchBrush);
+            SelectObject(dc, oldSearchPen);
+            DeleteObject(searchPen);
+
+            const int infoCx = ui::Scale(56, dpi_);
+            const int infoRadius = ui::Scale(5, dpi_);
+            const COLORREF infoColor = settings_.trackInfoPopup ? active : idle;
+            HPEN infoPen = CreatePen(PS_SOLID, penWidth, infoColor);
+            const HGDIOBJ oldInfoPen = SelectObject(dc, infoPen);
+            const HGDIOBJ oldInfoBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+            Ellipse(dc, infoCx - infoRadius, cy - infoRadius,
+                infoCx + infoRadius, cy + infoRadius);
+            SelectObject(dc, oldInfoBrush);
+            SelectObject(dc, oldInfoPen);
+            DeleteObject(infoPen);
+            RECT infoText{ infoCx - infoRadius, 0, infoCx + infoRadius, buttonHeight };
+            ui::DrawText(dc, L"i", boldFont_, infoText, infoColor,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        }
+        // 均衡器的关闭图标统一用下面的皮肤图片 exit 绘制，避免文字 × 与图片重复出现两个 X。
+    }
+
+    if (skin_.IsLoaded()) {
         const bool topmost = (GetWindowLongPtrW(panel, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
         if (panel == lyricsWindow_ || panel == playlistWindow_) {
-            RECT pin{ client.right - ui::Scale(40, dpi_), ui::Scale(4, dpi_),
-                client.right - ui::Scale(23, dpi_), ui::Scale(23, dpi_) };
+            RECT pin{ client.right - ui::Scale(27, dpi_), ui::Scale(4, dpi_),
+                client.right - ui::Scale(10, dpi_), ui::Scale(23, dpi_) };
             skin_.DrawFrame(L"ontop", dc, pin, topmost ? 2 : 0);
         }
-        if (panel == playlistWindow_) {
-            RECT toolbar{ ui::Scale(6, dpi_), ui::Scale(29, dpi_), ui::Scale(230, dpi_), ui::Scale(45, dpi_) };
-            skin_.DrawBackground(L"playlist_toolbar", dc, toolbar);
-        }
+        // 搜索框使用独立的弹出对话框，这里不再常驻绘制 playlist_toolbar 背景条。
         if (panel == equalizerWindow_) {
             RECT close{ client.right - ui::Scale(22, dpi_), ui::Scale(4, dpi_),
                 client.right - ui::Scale(5, dpi_), ui::Scale(23, dpi_) };
@@ -3164,12 +3693,17 @@ void MainWindow::PaintPanel(HWND panel) {
         }
     }
 
+    if (panel == playlistWindow_) {
+        DrawPlaylistHeader(dc, client);
+    }
+
     if (panel == lyricsWindow_) {
         // 编辑模式下在标题栏下方绘制工具栏按钮。
         if (lyricsEditor_ != nullptr) {
             RECT toolbar{ 0, static_cast<int>(ui::Scale(20, dpi_)), client.right,
                 static_cast<int>(ui::Scale(42, dpi_)) };
-            const HBRUSH toolbarBrush = CreateSolidBrush(PanelTitleColor);
+            const HBRUSH toolbarBrush = CreateSolidBrush(
+                skin_.IsLoaded() ? skin_.CurrentPalette().background : PanelTitleColor);
             FillRect(dc, &toolbar, toolbarBrush);
             DeleteObject(toolbarBrush);
             const bool playing = audio_ && audio_->IsPlaying();
@@ -3178,10 +3712,12 @@ void MainWindow::PaintPanel(HWND panel) {
             const auto buttons = LyricsEditorButtonRects();
             for (int index = 0; index < 6; ++index) {
                 ui::DrawText(dc, labels[index], normalFont_, buttons[static_cast<std::size_t>(index)],
-                    RGB(166, 218, 239), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+                    skin_.IsLoaded() ? skin_.CurrentPalette().muted : RGB(166, 218, 239),
+                    DT_CENTER | DT_SINGLELINE | DT_VCENTER);
             }
         }
-        const COLORREF lyricSide = skin_.IsLoaded() ? RGB(0, 128, 192) : RGB(115, 157, 181);
+        const COLORREF lyricSide = skin_.IsLoaded()
+            ? skin_.CurrentPalette().accentDim : RGB(115, 157, 181);
         const int top = ui::Scale(lyricsEditor_ != nullptr ? 42 :
             (skin_.IsLoaded() ? 29 : 24), dpi_);
         const int bottom = client.bottom - ui::Scale(4, dpi_);
@@ -3274,14 +3810,22 @@ void MainWindow::PaintPanel(HWND panel) {
             }
         }
     } else if (panel == equalizerWindow_) {
+        // 皮肤模式下均衡器所有线条与文字都从当前皮肤派生，换肤时同步变色。
+        const bool themed = skin_.IsLoaded();
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        const COLORREF gridColor = themed ? ShadeColor(palette.background, 0.45)
+            : RGB(31, 68, 95);
+        const COLORREF zeroColor = themed ? palette.accentDim : RGB(48, 104, 139);
+        const COLORREF labelColor = themed ? palette.muted : RGB(126, 199, 230);
+        const COLORREF gainColor = themed ? palette.accent : RGB(102, 220, 255);
         RECT range{ client.right - ui::Scale(130, dpi_), ui::Scale(26, dpi_),
             client.right - ui::Scale(10, dpi_), ui::Scale(44, dpi_) };
-        ui::DrawText(dc, L"±12 dB", monoFont_, range, RGB(126, 199, 230),
+        ui::DrawText(dc, L"±12 dB", monoFont_, range, labelColor,
             DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
 
         const int sliderTop = ui::Scale(56, dpi_);
         const int sliderBottom = ui::Scale(134, dpi_);
-        HPEN gridPen = CreatePen(PS_SOLID, 1, RGB(31, 68, 95));
+        HPEN gridPen = CreatePen(PS_SOLID, 1, gridColor);
         const HGDIOBJ oldPen = SelectObject(dc, gridPen);
         MoveToEx(dc, ui::Scale(8, dpi_), ui::Scale(52, dpi_), nullptr);
         LineTo(dc, client.right - ui::Scale(8, dpi_), ui::Scale(52, dpi_));
@@ -3292,7 +3836,7 @@ void MainWindow::PaintPanel(HWND panel) {
         }
         SelectObject(dc, oldPen);
         DeleteObject(gridPen);
-        HPEN zeroPen = CreatePen(PS_SOLID, 1, RGB(48, 104, 139));
+        HPEN zeroPen = CreatePen(PS_SOLID, 1, zeroColor);
         const HGDIOBJ oldZeroPen = SelectObject(dc, zeroPen);
         MoveToEx(dc, ui::Scale(8, dpi_), (sliderTop + sliderBottom) / 2, nullptr);
         LineTo(dc, client.right - ui::Scale(8, dpi_), (sliderTop + sliderBottom) / 2);
@@ -3306,13 +3850,23 @@ void MainWindow::PaintPanel(HWND panel) {
             swprintf_s(gainText, L"%+.0f",
                 static_cast<double>(settings_.equalizerGains[static_cast<std::size_t>(band)]));
             RECT gain{ left, ui::Scale(140, dpi_), right, ui::Scale(158, dpi_) };
-            ui::DrawText(dc, gainText, monoFont_, gain, RGB(102, 220, 255),
+            ui::DrawText(dc, gainText, monoFont_, gain, gainColor,
                 DT_CENTER | DT_SINGLELINE | DT_VCENTER);
         }
-    } else if (panel == playlistWindow_ && !skin_.IsLoaded()) {
+    } else if (panel == playlistWindow_) {
+        // 左侧播放列表栏 + 右侧滚动条：皮肤与非皮肤模式都显示。
+        const bool themed = skin_.IsLoaded();
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
         const int sidebarWidth = ui::Scale(64, dpi_);
         const int rowHeight = ui::Scale(22, dpi_);
-        const int titleHeight = ui::Scale(20, dpi_);
+        const int titleHeight = ui::Scale(themed ? 24 : 20, dpi_);
+        if (themed) {
+            // 皮肤只绘制了顶部标题图，列表区底色需显式填充侧边栏，避免透出系统黑底。
+            RECT sidebar{ 0, titleHeight, sidebarWidth, client.bottom };
+            const HBRUSH sidebarBrush = CreateSolidBrush(palette.background);
+            FillRect(dc, &sidebar, sidebarBrush);
+            DeleteObject(sidebarBrush);
+        }
         for (std::size_t index = 0; index < settings_.playlists.size(); ++index) {
             RECT row{ 1, titleHeight + static_cast<int>(index) * rowHeight,
                 sidebarWidth - 1, titleHeight + (static_cast<int>(index) + 1) * rowHeight };
@@ -3321,7 +3875,8 @@ void MainWindow::PaintPanel(HWND panel) {
             }
             const bool active = static_cast<int>(index) == currentPlaylistIndex_;
             if (active) {
-                const HBRUSH activeBrush = CreateSolidBrush(RGB(30, 113, 178));
+                const HBRUSH activeBrush = CreateSolidBrush(
+                    themed ? palette.accentDim : RGB(30, 113, 178));
                 FillRect(dc, &row, activeBrush);
                 DeleteObject(activeBrush);
             }
@@ -3329,10 +3884,10 @@ void MainWindow::PaintPanel(HWND panel) {
             name.left += ui::Scale(5, dpi_);
             name.right -= ui::Scale(3, dpi_);
             ui::DrawText(dc, settings_.playlists[index].name, normalFont_, name,
-                active ? RGB(255, 255, 255) : RGB(166, 218, 239),
+                active ? palette.text : (themed ? palette.muted : RGB(166, 218, 239)),
                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
-        HPEN dividerPen = CreatePen(PS_SOLID, 1, PanelBorderColor);
+        HPEN dividerPen = CreatePen(PS_SOLID, 1, themed ? palette.border : PanelBorderColor);
         const HGDIOBJ oldDividerPen = SelectObject(dc, dividerPen);
         MoveToEx(dc, sidebarWidth - 1, titleHeight, nullptr);
         LineTo(dc, sidebarWidth - 1, client.bottom - 1);
@@ -3342,8 +3897,12 @@ void MainWindow::PaintPanel(HWND panel) {
         playlistPaintedTop_ = static_cast<int>(SendMessageW(playlistBox_, LB_GETTOPINDEX, 0, 0));
         RECT thumb = PlaylistScrollThumb();
         if (thumb.bottom > thumb.top) {
-            InflateRect(&thumb, -ui::Scale(1, dpi_), 0);
-            const HBRUSH thumbBrush = CreateSolidBrush(RGB(44, 145, 200));
+            // 皮肤模式保留 1px 内缩；经典模式让滑块填满轨道并贴到右侧边框。
+            if (themed) {
+                InflateRect(&thumb, -ui::Scale(1, dpi_), 0);
+            }
+            const HBRUSH thumbBrush = CreateSolidBrush(
+                themed ? palette.accent : RGB(44, 145, 200));
             FillRect(dc, &thumb, thumbBrush);
             DeleteObject(thumbBrush);
         }
@@ -3492,8 +4051,19 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         return HTCLIENT;
     }
 
+    case WM_MOUSEMOVE:
+        // 主窗口上的最小化/关闭图标使用跟踪式提示，在这里跟踪鼠标停留。
+        UpdateTitleTooltip({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+        break;
+
+    case WM_MOUSELEAVE:
+        titleTipTracking_ = false;
+        HideTitleTooltip();
+        break;
+
     case WM_LBUTTONDOWN: {
         POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        HideTitleTooltip();
         if (icon_ != nullptr) {
             const int iconX = skin_.IsLoaded() ? (miniMode_ ? 2 : 6) : (miniMode_ ? 3 : 8);
             RECT iconRect{ titleRect_.left + ui::Scale(iconX, dpi_), titleRect_.top + ui::Scale(4, dpi_),
@@ -3530,8 +4100,11 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
 
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-        info->ptMinTrackSize.x = ui::Scale(miniMode_ ? 200 : 270, dpi_);
-        info->ptMinTrackSize.y = ui::Scale(miniMode_ ? 25 : 168, dpi_);
+        int logicalWidth = 0;
+        int logicalHeight = 0;
+        SkinWindowSize(logicalWidth, logicalHeight);
+        info->ptMinTrackSize.x = ui::Scale(logicalWidth, dpi_);
+        info->ptMinTrackSize.y = ui::Scale(logicalHeight, dpi_);
         info->ptMaxTrackSize = info->ptMinTrackSize;
         return 0;
     }
@@ -3575,9 +4148,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_CTLCOLORLISTBOX:
         if (reinterpret_cast<HWND>(lParam) == playlistBox_) {
             HDC controlDc = reinterpret_cast<HDC>(wParam);
-            SetBkColor(controlDc, PanelColor);
-            SetTextColor(controlDc, RGB(166, 218, 239));
-            SetDCBrushColor(controlDc, PanelColor);
+            const SkinManager::Palette& palette = skin_.CurrentPalette();
+            SetBkColor(controlDc, skin_.IsLoaded() ? palette.background : PanelColor);
+            SetTextColor(controlDc, skin_.IsLoaded() ? palette.muted : RGB(166, 218, 239));
+            SetDCBrushColor(controlDc, skin_.IsLoaded() ? palette.background : PanelColor);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
         break;
@@ -3585,9 +4159,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_CTLCOLOREDIT:
         if (reinterpret_cast<HWND>(lParam) == lyricsEditor_) {
             HDC controlDc = reinterpret_cast<HDC>(wParam);
-            SetBkColor(controlDc, PanelColor);
-            SetTextColor(controlDc, RGB(220, 239, 250));
-            SetDCBrushColor(controlDc, PanelColor);
+            const SkinManager::Palette& palette = skin_.CurrentPalette();
+            SetBkColor(controlDc, skin_.IsLoaded() ? palette.background : PanelColor);
+            SetTextColor(controlDc, skin_.IsLoaded() ? palette.text : RGB(220, 239, 250));
+            SetDCBrushColor(controlDc, skin_.IsLoaded() ? palette.background : PanelColor);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
         break;
@@ -3600,12 +4175,16 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         if (control == seekSlider_ || control == volumeSlider_ || equalizerSlider) {
             HDC controlDc = reinterpret_cast<HDC>(wParam);
             SetBkMode(controlDc, TRANSPARENT);
-            SetDCBrushColor(controlDc, skin_.IsLoaded() ? RGB(210, 227, 240) :
+            SetDCBrushColor(controlDc, skin_.IsLoaded() ? skin_.CurrentPalette().text :
                 equalizerSlider ? PanelColor : ChromeColor);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
     }
         break;
+
+    case ui::WmSliderBackground:
+        return PaintSliderBackground(hwnd_, reinterpret_cast<HDC>(wParam),
+            reinterpret_cast<HWND>(lParam)) ? TRUE : FALSE;
 
     case WM_ERASEBKGND:
         return 1;
@@ -3727,7 +4306,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 break;
             }
         }
-        if (id >= IDM_PLAY_SELECTED && id <= IDM_CONVERT_FORMAT) {
+        const bool playlistCommand =
+            (id >= IDM_PLAY_SELECTED && id <= IDM_CONVERT_FORMAT) ||
+            (id >= IDM_IMPORT_PLAYLIST && id <= IDM_SORT_DURATION);
+        if (playlistCommand) {
             ExecutePlaylistCommand(id);
             return 0;
         }
@@ -3779,6 +4361,11 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             const int item = pendingTrackTooltipItem_;
             pendingTrackTooltipItem_ = -1;
             ShowPlaylistTooltip(item);
+            return 0;
+        }
+        if (wParam == IDT_TITLE_TOOLTIP) {
+            KillTimer(hwnd_, IDT_TITLE_TOOLTIP);
+            ShowTitleTooltip();
             return 0;
         }
 
@@ -3888,6 +4475,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         const auto* header = reinterpret_cast<const NMHDR*>(lParam);
         if (header->code == TTN_POP && header->hwndFrom == tooltip_) {
             tooltipPlaylistItem_ = -1;
+            // 提示框被收起（例如离开播放列表时的统一收起）后，标题图标提示
+            // 需要重新经过停留计时才会再次显示。
+            titleTipActive_ = 0;
+            titleTipPending_ = 0;
             return 0;
         }
         if (header->code == TTN_GETDISPINFOW && header->hwndFrom == tooltip_) {
@@ -4125,6 +4716,7 @@ bool MainWindow::CreateControls() {
     SendMessageW(volumeSlider_, TBM_SETPAGESIZE, 0, 10);
     SendMessageW(volumeSlider_, TBM_SETLINESIZE, 0, 1);
     SendMessageW(volumeSlider_, TBM_SETPOS, TRUE, settings_.volume);
+    UpdateSliderColors();
 
     tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
         WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
@@ -4162,10 +4754,13 @@ bool MainWindow::CreateControls() {
             ui::Scale(24, dpi_), ui::Scale(20, dpi_) };
         iconTool.lpszText = LPSTR_TEXTCALLBACKW;
         SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&iconTool));
+        // 最小化/关闭图标直接画在主窗口上（没有独立子窗口）。按矩形区域注册的提示
+        // 在本窗口上不会触发（实测悬停无提示），改为跟踪式提示，由主窗口自行
+        // 判断悬停并定位，见 UpdateTitleTooltip / ShowTitleTooltip。
         const UINT titleIds[] = { IDC_MINIMIZE_BUTTON, IDC_CLOSE_BUTTON };
         for (UINT id : titleIds) {
             TOOLINFOW titleTool{ sizeof(titleTool) };
-            titleTool.uFlags = TTF_SUBCLASS;
+            titleTool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
             titleTool.hwnd = hwnd_;
             titleTool.uId = id;
             titleTool.lpszText = LPSTR_TEXTCALLBACKW;
@@ -4389,16 +4984,11 @@ void MainWindow::ToggleMiniMode(bool saveSettings) {
             current.left = *settings_.miniWindowX;
             current.top = *settings_.miniWindowY;
         }
-        HMONITOR monitor = MonitorFromRect(&current, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO monitorInfo{ sizeof(monitorInfo) };
-        RECT workArea{};
-        if (!GetMonitorInfoW(monitor, &monitorInfo)) {
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-        } else {
-            workArea = monitorInfo.rcWork;
-        }
-        const int width = std::min(ui::Scale(200, dpi_), Width(workArea));
-        const int height = std::min(ui::Scale(25, dpi_), Height(workArea));
+        const RECT workArea = WorkAreaForMonitor(
+            MonitorFromRect(&current, MONITOR_DEFAULTTONEAREST));
+        const SkinLayoutSpec miniSpec = CurrentSkinLayout();
+        const int width = std::min(ui::Scale(miniSpec.miniWidth, dpi_), Width(workArea));
+        const int height = std::min(ui::Scale(miniSpec.miniHeight, dpi_), Height(workArea));
         const int x = std::clamp(current.left, workArea.left, std::max(workArea.left, workArea.right - width));
         const int y = std::clamp(current.top, workArea.top, std::max(workArea.top, workArea.bottom - height));
         SetWindowPos(hwnd_, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -4418,8 +5008,9 @@ void MainWindow::ToggleMiniMode(bool saveSettings) {
         if (!hasNormalWindowRect_) {
             GetWindowRect(hwnd_, &restored);
         }
-        restored.right = restored.left + ui::Scale(270, dpi_);
-        restored.bottom = restored.top + ui::Scale(168, dpi_);
+        const SkinLayoutSpec normalSpec = CurrentSkinLayout();
+        restored.right = restored.left + ui::Scale(normalSpec.width, dpi_);
+        restored.bottom = restored.top + ui::Scale(normalSpec.height, dpi_);
         SetWindowPos(hwnd_, nullptr, restored.left, restored.top, Width(restored), Height(restored),
             SWP_NOZORDER | SWP_NOACTIVATE);
         hasNormalWindowRect_ = false;
@@ -4580,6 +5171,63 @@ void MainWindow::DrawSpectrumVariant(HDC dc, const RECT& area, bool usingSkin) {
     }
 }
 
+// 空闲待机视觉：一组左右对称、高低起伏的柔和频谱柱，替代纯黑空洞。
+// 用 accent 从底到顶渐变，柱顶加亮点，整体克制、不喧宾夺主。
+void MainWindow::DrawIdleVisual(HDC dc, const RECT& area,
+                                const SkinManager::Palette& palette) {
+    const int w = Width(area);
+    const int h = Height(area);
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    constexpr int bars = 27;
+    const int slot = w / bars;
+    if (slot < 1) {
+        return;
+    }
+    const int barWidth = std::max(2, slot - ui::Scale(2, dpi_));
+    const int baseY = area.bottom - ui::Scale(3, dpi_);
+
+    const auto blend = [](COLORREF a, COLORREF b, double t) -> COLORREF {
+        const int rr = static_cast<int>(GetRValue(a) * (1.0 - t) + GetRValue(b) * t);
+        const int gg = static_cast<int>(GetGValue(a) * (1.0 - t) + GetGValue(b) * t);
+        const int bb = static_cast<int>(GetBValue(a) * (1.0 - t) + GetBValue(b) * t);
+        return RGB(rr, gg, bb);
+    };
+
+    // 固定包络：中间高、两端低的柔和山形，叠加少量起伏避免呆板。
+    const double envelope[bars] = {
+        0.10, 0.14, 0.18, 0.24, 0.20, 0.28, 0.38, 0.32, 0.46, 0.58, 0.48, 0.66, 0.80,
+        0.68, 0.52, 0.60, 0.42, 0.34, 0.44, 0.30, 0.26, 0.20, 0.24, 0.16, 0.14, 0.10, 0.08
+    };
+    for (int i = 0; i < bars; ++i) {
+        const int x = area.left + i * slot + (slot - barWidth) / 2;
+        const int barHeight = std::max(ui::Scale(2, dpi_),
+            static_cast<int>(envelope[i] * (h - ui::Scale(8, dpi_))));
+        const int top = baseY - barHeight;
+        // 自底向上分三段渐变，颜色从 accentDim 过渡到 accent。
+        const int segment = std::max(2, barHeight / 3);
+        for (int part = 0; part < 3; ++part) {
+            const int y0 = baseY - part * segment;
+            const int y1 = std::max(top, y0 - segment);
+            if (y1 >= y0) {
+                continue;
+            }
+            const COLORREF color = blend(palette.accentDim, palette.accent,
+                (2 - part) / 2.0);
+            const HBRUSH brush = CreateSolidBrush(color);
+            RECT piece{ x, y1, x + barWidth, y0 };
+            FillRect(dc, &piece, brush);
+            DeleteObject(brush);
+        }
+        // 柱顶亮点。
+        RECT cap{ x, top, x + barWidth, std::min(top + ui::Scale(2, dpi_), baseY) };
+        const HBRUSH capBrush = CreateSolidBrush(palette.text);
+        FillRect(dc, &cap, capBrush);
+        DeleteObject(capBrush);
+    }
+}
+
 // 第一版立柱频谱：18 根粗柱，柱顶带高亮。
 void MainWindow::DrawClassicPillars(HDC dc, const RECT& area, bool usingSkin) {
     const int w = Width(area);
@@ -4599,8 +5247,9 @@ void MainWindow::DrawClassicPillars(HDC dc, const RECT& area, bool usingSkin) {
         values[band] = std::clamp(value, 0.0f, 1.0f);
     }
 
-    const COLORREF barColor = usingSkin ? RGB(0, 196, 128) : RGB(40, 178, 218);
-    const COLORREF capColor = usingSkin ? RGB(255, 255, 255) : RGB(137, 238, 255);
+    const SkinManager::Palette& palette = skin_.CurrentPalette();
+    const COLORREF barColor = usingSkin ? palette.accent : RGB(40, 178, 218);
+    const COLORREF capColor = usingSkin ? palette.text : RGB(137, 238, 255);
     const int gap = std::max(1, ui::Scale(1, dpi_));
     const HBRUSH barBrush = CreateSolidBrush(barColor);
     const HBRUSH capBrush = CreateSolidBrush(capColor);
@@ -4634,7 +5283,34 @@ void MainWindow::DrawSpectrumBars(HDC dc, const RECT& area) {
     auto* pixels = static_cast<std::uint32_t*>(visualBits_);
     std::fill(pixels, pixels + static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0u);
 
-    const auto palette = [](float t) -> std::uint32_t {
+    // 皮肤模式：色谱从 accentDim 平滑过渡到 accent，顶部再提到文字亮点；
+    // 经典界面（无皮肤）保留原来的蓝→黄→红特效色谱。
+    const bool themed = skin_.IsLoaded();
+    const SkinManager::Palette& skinPalette = skin_.CurrentPalette();
+    const auto colorRefToInt = [](COLORREF c) -> std::uint32_t {
+        return (static_cast<std::uint32_t>(GetRValue(c)) << 16) |
+            (static_cast<std::uint32_t>(GetGValue(c)) << 8) |
+            static_cast<std::uint32_t>(GetBValue(c));
+    };
+    const std::uint32_t skinLow = colorRefToInt(skinPalette.accentDim);
+    const std::uint32_t skinMid = colorRefToInt(skinPalette.accent);
+    const std::uint32_t skinHigh = colorRefToInt(
+        ShadeColor(skinPalette.accent, 0.35));
+    const auto palette = [themed, skinLow, skinMid, skinHigh](float t) -> std::uint32_t {
+        if (themed) {
+            const auto mixInt = [](std::uint32_t a, std::uint32_t b, float k) -> std::uint32_t {
+                const auto ch = [a, b, k](int shift) -> std::uint32_t {
+                    const int av = static_cast<int>((a >> shift) & 0xFF);
+                    const int bv = static_cast<int>((b >> shift) & 0xFF);
+                    return static_cast<std::uint32_t>(av * (1.0f - k) + bv * k + 0.5f);
+                };
+                return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+            };
+            if (t < 0.65f) {
+                return mixInt(skinLow, skinMid, std::clamp(t / 0.65f, 0.0f, 1.0f));
+            }
+            return mixInt(skinMid, skinHigh, std::clamp((t - 0.65f) / 0.35f, 0.0f, 1.0f));
+        }
         float r = 0.0f;
         float g = 0.0f;
         float b = 0.0f;
@@ -4724,6 +5400,11 @@ void MainWindow::DrawOscilloscope(HDC dc, const RECT& area) {
         return;
     }
 
+    const bool themed = skin_.IsLoaded();
+    const SkinManager::Palette& skinPalette = skin_.CurrentPalette();
+    const COLORREF scopeBase = themed ? skinPalette.accentDim : RGB(0, 150, 90);
+    const COLORREF scopeBright = themed
+        ? ShadeColor(skinPalette.accent, 0.3) : RGB(80, 255, 200);
     const int mid = area.top + h / 2;
     const int amplitude = std::max(1, static_cast<int>(h * 0.44f * 1.7f));
     std::vector<POINT> points(static_cast<std::size_t>(ScopePointCount));
@@ -4733,13 +5414,16 @@ void MainWindow::DrawOscilloscope(HDC dc, const RECT& area) {
         // 越新的波形越亮，叠加出荧光残影。
         const float strength = 0.25f + 0.75f *
             static_cast<float>(traceIndex + 1) / static_cast<float>(scopeTraceCount_);
-        const COLORREF color = RGB(
-            static_cast<int>(80.0f * strength * strength),
-            static_cast<int>(25.0f + 230.0f * strength),
-            static_cast<int>(35.0f + 220.0f * strength));
+        // 皮肤模式：残影亮度在 accentDim→高亮 accent 之间插值；经典界面保留青绿荧光。
+        const COLORREF color = themed
+            ? BlendColors(scopeBase, scopeBright, strength)
+            : RGB(
+                static_cast<int>(80.0f * strength * strength),
+                static_cast<int>(25.0f + 230.0f * strength),
+                static_cast<int>(35.0f + 220.0f * strength));
         for (int i = 0; i < ScopePointCount; ++i) {
-            const int x = area.left + (ScopePointCount > 1
-                ? i * (w - 1) / (ScopePointCount - 1) : 0);
+            // ScopePointCount 是编译期常量 128，必然大于 1，无需再判断除零。
+            const int x = area.left + i * (w - 1) / (ScopePointCount - 1);
             const long long rawY = static_cast<long long>(mid) -
                 static_cast<long long>(std::lround(trace[static_cast<std::size_t>(i)] * amplitude));
             const int y = std::clamp(static_cast<int>(rawY),
@@ -4754,9 +5438,23 @@ void MainWindow::DrawOscilloscope(HDC dc, const RECT& area) {
     }
 }
 
+SkinLayoutSpec MainWindow::CurrentSkinLayout() const {
+    // 统一采用精致横版：所有皮肤无论 skin.ini 的 Layout 为何值，都使用同一套
+    // 270x168 经典布局。皮肤之间只以配色与材质区分，窗口造型保持一致。
+    // 其它款式工厂（MakeWideLayout 等）保留在文件中以备将来启用。
+    return MakeClassicLayout();
+}
+
+void MainWindow::SkinWindowSize(int& width, int& height) const {
+    const SkinLayoutSpec spec = CurrentSkinLayout();
+    width = miniMode_ ? spec.miniWidth : spec.width;
+    height = miniMode_ ? spec.miniHeight : spec.height;
+}
+
 void MainWindow::LayoutSkin() {
     RECT client{};
     GetClientRect(hwnd_, &client);
+    const SkinLayoutSpec spec = CurrentSkinLayout();
     const auto rect = [this](int left, int top, int right, int bottom) {
         return RECT{ ui::Scale(left, dpi_), ui::Scale(top, dpi_), ui::Scale(right, dpi_), ui::Scale(bottom, dpi_) };
     };
@@ -4772,6 +5470,9 @@ void MainWindow::LayoutSkin() {
     ShowWindow(clearButton_, SW_HIDE);
     ShowWindow(modeCombo_, SW_HIDE);
 
+    const auto placeRect = [&](HWND control, const RECT& r, bool visible = true) {
+        place(control, r.left, r.top, r.right, r.bottom, visible);
+    };
     if (miniMode_) {
         titleRect_ = { 0, 0, client.right, client.bottom };
         screenRect_ = {};
@@ -4783,54 +5484,42 @@ void MainWindow::LayoutSkin() {
         place(equalizerButton_, 0, 0, 0, 0, false);
         place(seekSlider_, 0, 0, 0, 0, false);
         place(volumeSlider_, 0, 0, 0, 0, false);
-        place(playButton_, 26, 3, 45, 23);
-        place(stopButton_, 48, 5, 64, 21);
-        place(previousButton_, 70, 5, 86, 21);
-        place(nextButton_, 89, 5, 105, 21);
-        place(muteButton_, 111, 5, 127, 21);
-        minimizeIconRect_ = rect(174, 1, 186, 11);
-        closeIconRect_ = rect(186, 1, 198, 11);
+        placeRect(playButton_, spec.mPlay);
+        placeRect(stopButton_, spec.mStop);
+        placeRect(previousButton_, spec.mPrev);
+        placeRect(nextButton_, spec.mNext);
+        placeRect(muteButton_, spec.mMute);
+        minimizeIconRect_ = rect(spec.mMinimize.left, spec.mMinimize.top, spec.mMinimize.right, spec.mMinimize.bottom);
+        closeIconRect_ = rect(spec.mClose.left, spec.mClose.top, spec.mClose.right, spec.mClose.bottom);
         place(minimizeButton_, 0, 0, 0, 0, false);
-        place(miniButton_, 174, 12, 186, 22);
+        placeRect(miniButton_, spec.mMiniButton);
         place(closeButton_, 0, 0, 0, 0, false);
-        place(lyricsButton_, 186, 12, 198, 22);
+        placeRect(lyricsButton_, spec.mLyricsButton);
     } else {
-        titleRect_ = { 0, 0, client.right, ui::Scale(24, dpi_) };
-        screenRect_ = rect(7, 27, 263, 110);
-        bottomRect_ = { 0, ui::Scale(110, dpi_), client.right, client.bottom };
+        titleRect_ = { 0, 0, client.right, ui::Scale(spec.titleHeight, dpi_) };
+        screenRect_ = rect(spec.screen.left, spec.screen.top, spec.screen.right, spec.screen.bottom);
+        bottomRect_ = { 0, ui::Scale(spec.screen.bottom, dpi_), client.right, client.bottom };
         place(logoButton_, 0, 0, 0, 0, false);
-        place(addFolderButton_, 131, 4, 148, 23);
-        place(lyricsButton_, 150, 4, 167, 23);
-        place(equalizerButton_, 169, 4, 186, 23);
-        place(listButton_, 188, 4, 205, 23);
-        minimizeIconRect_ = rect(212, 4, 229, 23);
-        closeIconRect_ = rect(248, 4, 265, 23);
+        placeRect(addFolderButton_, spec.addFolder);
+        placeRect(lyricsButton_, spec.lyrics);
+        placeRect(equalizerButton_, spec.equalizer);
+        placeRect(listButton_, spec.list);
+        minimizeIconRect_ = rect(spec.minimize.left, spec.minimize.top, spec.minimize.right, spec.minimize.bottom);
+        closeIconRect_ = rect(spec.close.left, spec.close.top, spec.close.right, spec.close.bottom);
         place(minimizeButton_, 0, 0, 0, 0, false);
-        place(miniButton_, 230, 4, 247, 23);
+        placeRect(miniButton_, spec.miniMode);
         place(closeButton_, 0, 0, 0, 0, false);
-        // 稍微下移，避免和上方横线太挤。
-        place(seekSlider_, 5, 114, 265, 124);
-        place(playButton_, 10, 130, 40, 160);
-        place(stopButton_, 43, 134, 65, 156);
-        place(previousButton_, 75, 134, 97, 156);
-        place(nextButton_, 100, 134, 122, 156);
-        place(muteButton_, 132, 134, 154, 156);
-        place(volumeSlider_, 160, 137, 258, 150);
+        placeRect(seekSlider_, spec.seek);
+        placeRect(playButton_, spec.play);
+        placeRect(stopButton_, spec.stop);
+        placeRect(previousButton_, spec.prev);
+        placeRect(nextButton_, spec.next);
+        placeRect(muteButton_, spec.mute);
+        placeRect(volumeSlider_, spec.volume);
         place(addFilesButton_, 0, 0, 0, 0, false);
     }
-    if (tooltip_ != nullptr) {
-        const UINT ids[] = { IDC_MINIMIZE_BUTTON, IDC_CLOSE_BUTTON };
-        const RECT rects[] = { minimizeIconRect_, closeIconRect_ };
-        for (int index = 0; index < 2; ++index) {
-            TOOLINFOW tool{ sizeof(tool) };
-            tool.uFlags = TTF_SUBCLASS;
-            tool.hwnd = hwnd_;
-            tool.uId = ids[index];
-            tool.rect = rects[index];
-            tool.lpszText = LPSTR_TEXTCALLBACKW;
-            SendMessageW(tooltip_, TTM_SETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&tool));
-        }
-    }
+    // 最小化/关闭图标的位置随款式与迷你模式变化，位置一变当前悬停即失效。
+    HideTitleTooltip();
     UpdateTransportState();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -4846,46 +5535,86 @@ void MainWindow::PaintSkinMainContent(HDC dc) {
     const auto rect = [this](int left, int top, int right, int bottom) {
         return RECT{ ui::Scale(left, dpi_), ui::Scale(top, dpi_), ui::Scale(right, dpi_), ui::Scale(bottom, dpi_) };
     };
-    RECT info = rect(10, 32, 260, 46);
+    const SkinLayoutSpec spec = CurrentSkinLayout();
+    const SkinManager::Palette& palette = skin_.CurrentPalette();
+    RECT info = rect(spec.info.left, spec.info.top, spec.info.right, spec.info.bottom);
     const AudioTrack* currentTrack = playlist_.CurrentTrack();
     const std::wstring title = currentTrack ? currentTrack->DisplayName() : std::wstring(AppTitle);
-    ui::DrawText(dc, title, normalFont_, info, RGB(255, 255, 255),
+    ui::DrawText(dc, title, normalFont_, info, palette.text,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
-    RECT visual = rect(8, 52, 168, 108);
-    const HBRUSH black = CreateSolidBrush(RGB(0, 0, 0));
-    FillRect(dc, &visual, black);
-    DeleteObject(black);
-    DrawSpectrumVariant(dc, visual, true);
+    RECT visual = rect(spec.visual.left, spec.visual.top, spec.visual.right, spec.visual.bottom);
+    const HBRUSH screenBrush = CreateSolidBrush(palette.screen);
+    FillRect(dc, &visual, screenBrush);
+    DeleteObject(screenBrush);
 
-    const std::wstring time = ui::FormatTime(positionSeconds_);
-    const int digitWidth = ui::Scale(10, dpi_);
-    const int colonWidth = ui::Scale(6, dpi_);
-    int x = ui::Scale(258, dpi_) - digitWidth * 4 - colonWidth;
-    const HBRUSH colonBrush = CreateSolidBrush(RGB(0, 196, 128));
-    for (const wchar_t character : time) {
-        if (character >= L'0' && character <= L'9') {
-            RECT digit{ x, ui::Scale(57, dpi_), x + digitWidth, ui::Scale(70, dpi_) };
-            skin_.DrawFrame(L"number", dc, digit, character - L'0', 12);
-            x += digitWidth;
-        } else {
-            RECT upper{ x + ui::Scale(2, dpi_), ui::Scale(61, dpi_),
-                x + ui::Scale(4, dpi_), ui::Scale(63, dpi_) };
-            RECT lower{ upper.left, ui::Scale(66, dpi_), upper.right, ui::Scale(68, dpi_) };
-            FillRect(dc, &upper, colonBrush);
-            FillRect(dc, &lower, colonBrush);
-            x += colonWidth;
-        }
+    // 有音频数据才画实时频谱；空闲时画精致待机波形，避免大片空洞黑块。
+    float spectrumPeak = 0.0f;
+    for (const float value : spectrum_) {
+        spectrumPeak = std::max(spectrumPeak, value);
     }
-    DeleteObject(colonBrush);
+    if (spectrumPeak > 0.001f) {
+        DrawSpectrumVariant(dc, visual, true);
+    } else {
+        DrawIdleVisual(dc, visual, palette);
+    }
 
-    RECT stereo = rect(208, 76, 258, 88);
-    ui::DrawText(dc, L"立体声", smallFont_, stereo, RGB(0, 196, 128),
+    // 时间使用平滑的系统字体（不再用点阵 number.bmp），右侧对齐、垂直居中。
+    const std::wstring time = ui::FormatTime(positionSeconds_);
+    RECT timeBox = rect(spec.timeArea.left, spec.timeArea.top,
+        spec.timeArea.right, spec.timeArea.bottom);
+    ui::DrawText(dc, time, timeFont_, timeBox, palette.text,
         DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-    RECT status = rect(180, 94, 258, 106);
+
+    // 剩余时间与状态文字跟随款式布局。
+    RECT remaining = rect(spec.remaining.left, spec.remaining.top, spec.remaining.right, spec.remaining.bottom);
+    const std::wstring remain = L"-" + ui::FormatTime(
+        std::max(0.0, durationSeconds_ - positionSeconds_));
+    ui::DrawText(dc, remain, smallFont_, remaining, palette.muted,
+        DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+    RECT status = rect(spec.status.left, spec.status.top, spec.status.right, spec.status.bottom);
     const wchar_t* state = audio_ && audio_->IsPlaying() ? L"播放" : audio_ && audio_->IsPaused() ? L"暂停" : L"就绪";
-    ui::DrawText(dc, state, smallFont_, status, RGB(0, 196, 128),
+    ui::DrawText(dc, state, smallFont_, status, palette.accent,
         DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+}
+
+bool MainWindow::PaintSliderBackground(HWND parent, HDC target, HWND slider) {
+    if (!skin_.IsLoaded() || parent == nullptr || slider == nullptr || target == nullptr) {
+        return false;
+    }
+    RECT parentClient{};
+    RECT sliderClient{};
+    GetClientRect(parent, &parentClient);
+    GetClientRect(slider, &sliderClient);
+    if (parentClient.right <= 0 || parentClient.bottom <= 0 ||
+        sliderClient.right <= 0 || sliderClient.bottom <= 0) {
+        return false;
+    }
+    POINT origin{ 0, 0 };
+    MapWindowPoints(slider, parent, &origin, 1);
+
+    HDC memory = CreateCompatibleDC(target);
+    if (memory == nullptr) {
+        return false;
+    }
+    HBITMAP bitmap = CreateCompatibleBitmap(target, parentClient.right, parentClient.bottom);
+    const HGDIOBJ oldBitmap = SelectObject(memory, bitmap);
+    bool painted = false;
+    if (parent == hwnd_) {
+        painted = skin_.DrawBackground(miniMode_ ? L"mini_skin" : L"player_skin", memory, parentClient);
+    } else if (parent == equalizerWindow_) {
+        painted = skin_.DrawBackground(L"equalizer_skin", memory, parentClient);
+    } else if (parent == playlistWindow_) {
+        painted = skin_.DrawRegion(L"playlist_skin", memory, parentClient, RECT{ 0, 0, 270, 80 });
+    }
+    if (painted) {
+        BitBlt(target, 0, 0, sliderClient.right, sliderClient.bottom,
+            memory, origin.x, origin.y, SRCCOPY);
+    }
+    SelectObject(memory, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    return painted;
 }
 
 void MainWindow::Paint() {
@@ -4902,6 +5631,8 @@ void MainWindow::Paint() {
     HBITMAP bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
     const HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
     const bool usingSkin = skin_.IsLoaded();
+    const SkinManager::Palette& palette = skin_.CurrentPalette();
+    const SkinLayoutSpec paintSpec = CurrentSkinLayout();
     if (usingSkin) {
         skin_.DrawBackground(miniMode_ ? L"mini_skin" : L"player_skin", dc, client);
     } else {
@@ -4921,13 +5652,35 @@ void MainWindow::Paint() {
         GetTextExtentPoint32W(dc, L"开锁哥", 3, &textSize);
         SelectObject(dc, oldFont);
         const int textY = titleRect_.top + (Height(titleRect_) - textSize.cy) / 2;
-        RECT brand{ titleRect_.left + ui::Scale(32, dpi_), textY,
-            titleRect_.left + ui::Scale(127, dpi_), textY + textSize.cy };
-        ui::DrawText(dc, L"开锁哥", boldFont_, brand, RGB(220, 237, 249),
+        const int brandLeft = usingSkin ? paintSpec.brand.left : 32;
+        const int brandRight = usingSkin ? paintSpec.brand.right : 127;
+        RECT brand{ titleRect_.left + ui::Scale(brandLeft, dpi_), textY,
+            titleRect_.left + ui::Scale(brandRight, dpi_), textY + textSize.cy };
+        ui::DrawText(dc, L"开锁哥", boldFont_, brand,
+            usingSkin ? palette.text : RGB(220, 237, 249),
             DT_LEFT | DT_SINGLELINE | DT_TOP | DT_END_ELLIPSIS);
     }
-    DrawFunctionIcon(dc, minimizeIconRect_, IDC_MINIMIZE_BUTTON, TitleIconColor);
-    DrawFunctionIcon(dc, closeIconRect_, IDC_CLOSE_BUTTON, TitleIconColor);
+    const COLORREF functionIconColor = usingSkin ? palette.muted : TitleIconColor;
+    // 最小化/关闭与其他标题栏图标统一走位图绘制（颜色、形状一致）。
+    // 这两枚图标画在主窗口上而非独立按钮，故在这里复用同一套 asset 位图；
+    // 位图不可用时才回退到 GDI 线条。
+    const UINT titleIconIds[] = { IDC_MINIMIZE_BUTTON, IDC_CLOSE_BUTTON };
+    const RECT* titleIconRects[] = { &minimizeIconRect_, &closeIconRect_ };
+    const wchar_t* titleIconAssets[] = {
+        miniMode_ ? L"mini_minimize" : L"minimize",
+        miniMode_ ? L"mini_exit" : L"exit"
+    };
+    for (int i = 0; i < 2; ++i) {
+        bool painted = false;
+        if (usingSkin) {
+            painted = skin_.DrawFrame(titleIconAssets[i], dc, *titleIconRects[i], 0);
+        } else if (classicIcons_.HasIcon(titleIconAssets[i])) {
+            painted = classicIcons_.DrawFrame(titleIconAssets[i], dc, *titleIconRects[i], 0);
+        }
+        if (!painted) {
+            DrawFunctionIcon(dc, *titleIconRects[i], titleIconIds[i], functionIconColor);
+        }
+    }
     if (miniMode_ && !usingSkin && Width(titleRect_) >= ui::Scale(400, dpi_)) {
         RECT titleText{ titleRect_.left + ui::Scale(170, dpi_), titleRect_.top,
             titleRect_.right - ui::Scale(132, dpi_), titleRect_.bottom };
@@ -4938,10 +5691,18 @@ void MainWindow::Paint() {
     }
 
     if (miniMode_) {
-        RECT visual{ ui::Scale(133, dpi_), ui::Scale(2, dpi_), ui::Scale(173, dpi_), ui::Scale(23, dpi_) };
-        const HBRUSH background = CreateSolidBrush(usingSkin ? RGB(0, 0, 0) : ChromeColor);
-        FillRect(dc, &visual, background);
-        DeleteObject(background);
+        const int visL = usingSkin ? paintSpec.mVisual.left : 133;
+        const int visT = usingSkin ? paintSpec.mVisual.top : 2;
+        const int visR = usingSkin ? paintSpec.mVisual.right : 173;
+        const int visB = usingSkin ? paintSpec.mVisual.bottom : 23;
+        RECT visual{ ui::Scale(visL, dpi_), ui::Scale(visT, dpi_), ui::Scale(visR, dpi_), ui::Scale(visB, dpi_) };
+        if (!usingSkin) {
+            // 皮肤模式下直接用 mini_skin 的渐变背景，不再用 palette.screen 覆盖成黑块；
+            // 频谱绘制本身是透明背景，能自然叠在皮肤上。经典模式保留纯色底。
+            const HBRUSH background = CreateSolidBrush(ChromeColor);
+            FillRect(dc, &visual, background);
+            DeleteObject(background);
+        }
         DrawSpectrumVariant(dc, visual, usingSkin);
         BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, oldBitmap);
@@ -5081,12 +5842,15 @@ bool MainWindow::DrawFunctionIcon(HDC dc, const RECT& rect, UINT id, COLORREF co
             { x(9), y(14) }, { x(5), y(10) }, { x(2), y(10) } };
         Polygon(dc, speaker, 6);
         if (settings_.isMuted) {
-            line(11, 5, 15, 11);
-            line(15, 5, 11, 11);
+            // 静音：加粗叉号，配合暖红色前景。
+            line(10, 4, 15, 12);
+            line(15, 4, 10, 12);
         } else {
-            line(11, 5, 13, 7);
-            line(13, 7, 13, 9);
-            line(13, 9, 11, 11);
+            // 非静音：一道完整的声波弧线，和叉号形状明显不同。
+            // 之前画两道弧，外弧只画了上半段显得缺一块，这里改为一条完整对称的弧。
+            line(11, 4, 14, 7);
+            line(14, 7, 14, 9);
+            line(14, 9, 11, 12);
         }
         break;
     }
@@ -5114,6 +5878,69 @@ bool MainWindow::DrawFunctionIcon(HDC dc, const RECT& rect, UINT id, COLORREF co
     return true;
 }
 
+// 按钮是带 alpha 的独立透明图片，透明部分必须显示它下方的皮肤背景。
+// 按钮是子窗口，无法从父窗口 DC 复制（会拿到系统黑/白底），因此按按钮在
+// 父窗口客户区的位置，从同一张皮肤背景图上取对应区域，和父窗口的整图拉伸等价。
+bool MainWindow::PaintButtonSkinBackground(HDC dc, HWND button, const RECT& target) {
+    const HWND parent = GetParent(button);
+    if (parent == nullptr) {
+        return false;
+    }
+    const wchar_t* skin = nullptr;
+    int sourceWidth = 0;
+    int sourceHeight = 0;
+    if (parent == hwnd_) {
+        skin = miniMode_ ? L"mini_skin" : L"player_skin";
+        const SkinLayoutSpec spec = CurrentSkinLayout();
+        sourceWidth = miniMode_ ? spec.miniWidth : spec.width;
+        sourceHeight = miniMode_ ? spec.miniHeight : spec.height;
+    } else if (parent == equalizerWindow_) {
+        skin = L"equalizer_skin";
+        sourceWidth = 270;
+        sourceHeight = 168;
+    } else if (parent == playlistWindow_) {
+        skin = L"playlist_skin";
+        sourceWidth = 270;
+        sourceHeight = 51;
+    } else if (parent == lyricsWindow_) {
+        skin = L"lyric_skin";
+        sourceWidth = 270;
+        sourceHeight = 80;
+    }
+    if (skin == nullptr) {
+        return false;
+    }
+
+    RECT parentClient{};
+    GetClientRect(parent, &parentClient);
+    const int clientWidth = parentClient.right - parentClient.left;
+    const int clientHeight = parentClient.bottom - parentClient.top;
+    if (clientWidth <= 0 || clientHeight <= 0) {
+        return false;
+    }
+    RECT buttonRect{};
+    if (!GetWindowRect(button, &buttonRect)) {
+        return false;
+    }
+    MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&buttonRect), 2);
+
+    const auto mapX = [&](int value) -> int {
+        return std::clamp(value * sourceWidth / clientWidth, 0, sourceWidth - 1);
+    };
+    const auto mapY = [&](int value) -> int {
+        return std::clamp(value * sourceHeight / clientHeight, 0, sourceHeight - 1);
+    };
+    RECT source{ mapX(buttonRect.left), mapY(buttonRect.top),
+        mapX(buttonRect.right), mapY(buttonRect.bottom) };
+    if (source.right <= source.left) {
+        source.right = std::min(static_cast<int>(source.left) + 1, sourceWidth);
+    }
+    if (source.bottom <= source.top) {
+        source.bottom = std::min(static_cast<int>(source.top) + 1, sourceHeight);
+    }
+    return skin_.DrawRegion(skin, dc, target, source);
+}
+
 void MainWindow::DrawButton(const DRAWITEMSTRUCT& item) {
     const int length = GetWindowTextLengthW(item.hwndItem);
     std::wstring text(length + 1, L'\0');
@@ -5131,8 +5958,10 @@ void MainWindow::DrawButton(const DRAWITEMSTRUCT& item) {
     const bool titleButton = item.CtlID == IDC_PIN_BUTTON || item.CtlID == IDC_MINI_BUTTON ||
         item.CtlID == IDC_MINIMIZE_BUTTON || item.CtlID == IDC_CLOSE_BUTTON || item.CtlID == IDC_LOGO_BUTTON;
 
-    if (skin_.IsLoaded() && item.CtlID != IDC_LOGO_BUTTON) {
-        const wchar_t* asset = nullptr;
+    // 按钮图标与皮肤模式共用的资源名映射。经典界面复用同一套圆角图标位图，
+    // 因此外观（形状、尺寸）与其他皮肤完全一致。
+    const wchar_t* asset = nullptr;
+    if (item.CtlID != IDC_LOGO_BUTTON) {
         const bool playing = audio_ && audio_->IsPlaying();
         if (miniMode_) {
             switch (item.CtlID) {
@@ -5140,7 +5969,7 @@ void MainWindow::DrawButton(const DRAWITEMSTRUCT& item) {
             case IDC_STOP_BUTTON: asset = L"mini_stop"; break;
             case IDC_PREVIOUS_BUTTON: asset = L"mini_prev"; break;
             case IDC_NEXT_BUTTON: asset = L"mini_next"; break;
-            case IDC_MUTE_BUTTON: asset = L"mini_mute"; break;
+            case IDC_MUTE_BUTTON: asset = settings_.isMuted ? L"mini_muted" : L"mini_mute"; break;
             case IDC_MINIMIZE_BUTTON: asset = L"mini_minimize"; break;
             case IDC_MINI_BUTTON: asset = L"mini_normal"; break;
             case IDC_CLOSE_BUTTON: asset = L"mini_exit"; break;
@@ -5153,7 +5982,7 @@ void MainWindow::DrawButton(const DRAWITEMSTRUCT& item) {
             case IDC_STOP_BUTTON: asset = L"stop"; break;
             case IDC_PREVIOUS_BUTTON: asset = L"prev"; break;
             case IDC_NEXT_BUTTON: asset = L"next"; break;
-            case IDC_MUTE_BUTTON: asset = L"mute"; break;
+            case IDC_MUTE_BUTTON: asset = settings_.isMuted ? L"muted" : L"mute"; break;
             case IDC_ADD_FILES_BUTTON: asset = L"open"; break;
             case IDC_ADD_FOLDER_BUTTON: asset = L"browser"; break;
             case IDC_LYRICS_BUTTON: asset = L"lyric"; break;
@@ -5165,21 +5994,42 @@ void MainWindow::DrawButton(const DRAWITEMSTRUCT& item) {
             default: break;
             }
         }
-        if (asset != nullptr) {
-            const int frame = disabled ? 3 : pressed ? 2 : hot ? 1 : 0;
-            if (skin_.DrawFrame(asset, item.hDC, item.rcItem, frame)) {
-                return;
-            }
+    }
+    const int frame = disabled ? 3 : pressed ? 2 : hot ? 1 : 0;
+    if (skin_.IsLoaded() && asset != nullptr) {
+        const bool inTitleBar = miniMode_ || titleButton ||
+            item.CtlID == IDC_ADD_FOLDER_BUTTON || item.CtlID == IDC_LYRICS_BUTTON ||
+            item.CtlID == IDC_EQUALIZER_BUTTON || item.CtlID == IDC_LIST_BUTTON;
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        // 先铺上按钮下方的皮肤背景；按钮位图是 alpha 透明的，透明区会露出它。
+        if (!PaintButtonSkinBackground(item.hDC, item.hwndItem, item.rcItem)) {
+            ui::FillGradient(item.hDC, item.rcItem,
+                inTitleBar ? palette.titleTop : palette.bodyTop,
+                inTitleBar ? palette.titleBottom : palette.bodyBottom, true);
+        }
+        if (skin_.DrawFrame(asset, item.hDC, item.rcItem, frame)) {
+            return;
+        }
+    } else if (!skin_.IsLoaded() && asset != nullptr && classicIcons_.HasIcon(asset)) {
+        // 经典界面：背景保持经典深色，图标改用的同款圆角位图。
+        ui::FillGradient(item.hDC, item.rcItem, ChromeColor, ChromeColor, true);
+        if (classicIcons_.DrawFrame(asset, item.hDC, item.rcItem, frame)) {
+            return;
         }
     }
 
     if (skin_.IsLoaded() && (item.CtlID == IDC_EQUALIZER_ENABLED || item.CtlID == IDC_EQUALIZER_RESET)) {
         const bool enabledButton = item.CtlID == IDC_EQUALIZER_ENABLED;
-        int frame = disabled ? 3 : pressed ? 2 : hot ? 1 : 0;
-        if (enabledButton && settings_.equalizerEnabled) {
-            frame = 2;
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        if (!PaintButtonSkinBackground(item.hDC, item.hwndItem, item.rcItem)) {
+            ui::FillGradient(item.hDC, item.rcItem, palette.bodyTop, palette.bodyBottom, true);
         }
-        if (skin_.DrawFrame(enabledButton ? L"eq_enabled" : L"eq_reset", item.hDC, item.rcItem, frame)) {
+        // 与普通按钮取同一组状态帧，仅“均衡器已启用”时强制显示按下帧。
+        int eqFrame = frame;
+        if (enabledButton && settings_.equalizerEnabled) {
+            eqFrame = 2;
+        }
+        if (skin_.DrawFrame(enabledButton ? L"eq_enabled" : L"eq_reset", item.hDC, item.rcItem, eqFrame)) {
             return;
         }
     }
@@ -5212,10 +6062,14 @@ void MainWindow::DrawButton(const DRAWITEMSTRUCT& item) {
             item.rcItem.top + (Height(item.rcItem) - ui::Scale(15, dpi_)) / 2,
             item.rcItem.left + ui::Scale(23, dpi_), 0 };
         check.bottom = check.top + ui::Scale(15, dpi_);
-        const HBRUSH checkBrush = CreateSolidBrush(settings_.equalizerEnabled ? RGB(40, 178, 218) : RGB(8, 30, 48));
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        const HBRUSH checkBrush = CreateSolidBrush(settings_.equalizerEnabled
+            ? (skin_.IsLoaded() ? palette.accent : RGB(40, 178, 218))
+            : (skin_.IsLoaded() ? palette.background : RGB(8, 30, 48)));
         FillRect(item.hDC, &check, checkBrush);
         DeleteObject(checkBrush);
-        HPEN checkPen = CreatePen(PS_SOLID, 1, RGB(102, 174, 208));
+        HPEN checkPen = CreatePen(PS_SOLID, 1,
+            skin_.IsLoaded() ? skin_.CurrentPalette().border : RGB(102, 174, 208));
         const HGDIOBJ oldPen = SelectObject(item.hDC, checkPen);
         const HGDIOBJ oldBrush = SelectObject(item.hDC, GetStockObject(HOLLOW_BRUSH));
         Rectangle(item.hDC, check.left, check.top, check.right, check.bottom);
@@ -5223,19 +6077,29 @@ void MainWindow::DrawButton(const DRAWITEMSTRUCT& item) {
         SelectObject(item.hDC, oldPen);
         DeleteObject(checkPen);
         if (settings_.equalizerEnabled) {
-            ui::DrawText(item.hDC, L"✓", smallFont_, check, RGB(240, 253, 255),
+            ui::DrawText(item.hDC, L"✓", smallFont_, check,
+                skin_.IsLoaded() ? skin_.CurrentPalette().text : RGB(240, 253, 255),
                 DT_CENTER | DT_SINGLELINE | DT_VCENTER);
         }
         RECT label{ check.right + ui::Scale(7, dpi_), item.rcItem.top,
             item.rcItem.right - ui::Scale(4, dpi_), item.rcItem.bottom };
-        ui::DrawText(item.hDC, text, normalFont_, label, RGB(220, 239, 250),
+        ui::DrawText(item.hDC, text, normalFont_, label,
+            skin_.IsLoaded() ? skin_.CurrentPalette().text : RGB(220, 239, 250),
             DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         return;
     }
 
     COLORREF foreground = titleButton ? TitleIconColor : RGB(102, 220, 255);
-    if (titleButton && item.CtlID == IDC_PIN_BUTTON && settings_.alwaysOnTop) {
-        foreground = RGB(126, 231, 255);
+    if (skin_.IsLoaded()) {
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        foreground = titleButton ? palette.muted : palette.accent;
+        if (item.CtlID == IDC_PIN_BUTTON && settings_.alwaysOnTop) {
+            foreground = palette.accent;
+        }
+    }
+    // 经典界面下静音用暖红色，非静音保持青色，配合图标形状一眼可分。
+    if (item.CtlID == IDC_MUTE_BUTTON && settings_.isMuted) {
+        foreground = RGB(255, 128, 120);
     }
     if (disabled) {
         foreground = RGB(112, 137, 153);
@@ -5311,20 +6175,33 @@ void MainWindow::DrawListItem(const DRAWITEMSTRUCT& item) const {
     COLORREF foreground = selected ? RGB(255, 255, 255) : current ? RGB(126, 231, 255) : RGB(166, 218, 239);
     COLORREF secondary = selected ? RGB(207, 231, 246) : RGB(112, 137, 153);
     if (skin_.IsLoaded()) {
-        background = selected ? RGB(50, 105, 200) : item.itemID % 2 == 0 ? RGB(0, 0, 0) : RGB(32, 32, 32);
-        foreground = current ? RGB(0, 255, 0) : selected ? RGB(255, 255, 255) : RGB(0, 128, 255);
-        secondary = RGB(192, 128, 32);
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        background = selected ? palette.accentDim :
+            item.itemID % 2 == 0 ? palette.background : LiftColor(palette.background, 14);
+        foreground = current ? palette.accent : palette.text;
+        secondary = selected ? palette.text : palette.muted;
     }
-    // 搜索时高亮匹配项、淡化其它项。
+    // 搜索时高亮匹配项、淡化其它项（颜色跟随当前皮肤，不再硬编码旧青色）。
     if (!playlistSearch_.empty() && !selected) {
         const bool match = ContainsIgnoreCase(track->DisplayName(), playlistSearch_) ||
             ContainsIgnoreCase(track->filePath, playlistSearch_);
-        if (match) {
-            background = RGB(20, 78, 96);
-            foreground = RGB(196, 248, 255);
+        if (skin_.IsLoaded()) {
+            const SkinManager::Palette& palette = skin_.CurrentPalette();
+            if (match) {
+                background = LiftColor(palette.accentDim, 12);
+                foreground = palette.text;
+            } else {
+                foreground = palette.muted;
+                secondary = palette.muted;
+            }
         } else {
-            foreground = RGB(96, 118, 132);
-            secondary = RGB(78, 96, 108);
+            if (match) {
+                background = RGB(20, 78, 96);
+                foreground = RGB(196, 248, 255);
+            } else {
+                foreground = RGB(96, 118, 132);
+                secondary = RGB(78, 96, 108);
+            }
         }
     }
     const HBRUSH brush = CreateSolidBrush(background);
@@ -5333,22 +6210,50 @@ void MainWindow::DrawListItem(const DRAWITEMSTRUCT& item) const {
 
     RECT textRect = item.rcItem;
     if (current) {
-        RECT accent = item.rcItem;
-        accent.right = accent.left + ui::Scale(3, dpi_);
-        const HBRUSH accentBrush = CreateSolidBrush(selected ? RGB(130, 226, 255) : RGB(30, 145, 207));
-        FillRect(item.hDC, &accent, accentBrush);
+        RECT accentMark = item.rcItem;
+        accentMark.right = accentMark.left + ui::Scale(3, dpi_);
+        const COLORREF markColor = skin_.IsLoaded()
+            ? (selected ? skin_.CurrentPalette().text : skin_.CurrentPalette().accent)
+            : (selected ? RGB(130, 226, 255) : RGB(30, 145, 207));
+        const HBRUSH accentBrush = CreateSolidBrush(markColor);
+        FillRect(item.hDC, &accentMark, accentBrush);
         DeleteObject(accentBrush);
     }
 
-    RECT number{ item.rcItem.left + ui::Scale(8, dpi_), item.rcItem.top,
-        item.rcItem.left + ui::Scale(28, dpi_), item.rcItem.bottom };
-    wchar_t indexText[16];
-    swprintf_s(indexText, L"%u", item.itemID + 1);
-    ui::DrawText(item.hDC, indexText, monoFont_, number, secondary, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-
-    RECT name{ item.rcItem.left + ui::Scale(32, dpi_), item.rcItem.top,
-        item.rcItem.right - ui::Scale(62, dpi_), item.rcItem.bottom };
-    ui::DrawText(item.hDC, track->DisplayName(), normalFont_, name, foreground);
+    const auto columns = PlaylistColumnRects();
+    const auto cellRect = [&item, &columns](int column) {
+        const RECT& source = columns[static_cast<std::size_t>(column)];
+        return RECT{ item.rcItem.left + source.left, item.rcItem.top,
+            item.rcItem.left + source.right, item.rcItem.bottom };
+    };
+    if (columns.size() == 5 && columns[0].right > columns[0].left) {
+        wchar_t indexText[16];
+        swprintf_s(indexText, L"%u", item.itemID + 1);
+        RECT number = cellRect(0);
+        number.left += ui::Scale(6, dpi_);
+        ui::DrawText(item.hDC, indexText, monoFont_, number, secondary,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    }
+    const UINT labelFormat = DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS;
+    if (columns[1].right > columns[1].left) {
+        const std::wstring title = track->metadataLoaded && !track->title.empty()
+            ? track->title : track->DisplayName();
+        RECT titleRect = cellRect(1);
+        titleRect.left += ui::Scale(4, dpi_);
+        ui::DrawText(item.hDC, title, normalFont_, titleRect, foreground, labelFormat);
+    }
+    if (columns[2].right > columns[2].left) {
+        const std::wstring artist = track->artist.empty() ? L"未知歌手" : track->artist;
+        RECT artistRect = cellRect(2);
+        artistRect.left += ui::Scale(4, dpi_);
+        ui::DrawText(item.hDC, artist, smallFont_, artistRect, secondary, labelFormat);
+    }
+    if (columns[3].right > columns[3].left) {
+        const std::wstring album = track->album.empty() ? L"未知专辑" : track->album;
+        RECT albumRect = cellRect(3);
+        albumRect.left += ui::Scale(4, dpi_);
+        ui::DrawText(item.hDC, album, smallFont_, albumRect, secondary, labelFormat);
+    }
     wchar_t durationText[24]{};
     if (track->durationSeconds > 0.0) {
         const int totalSeconds = static_cast<int>(track->durationSeconds + 0.5);
@@ -5363,9 +6268,22 @@ void MainWindow::DrawListItem(const DRAWITEMSTRUCT& item) const {
     } else {
         wcscpy_s(durationText, L"--:--");
     }
-    RECT duration{ item.rcItem.right - ui::Scale(58, dpi_), item.rcItem.top,
-        item.rcItem.right - ui::Scale(6, dpi_), item.rcItem.bottom };
-    ui::DrawText(item.hDC, durationText, monoFont_, duration, secondary, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+    if (columns[4].right > columns[4].left) {
+        RECT durationRect = cellRect(4);
+        durationRect.right -= ui::Scale(4, dpi_);
+        ui::DrawText(item.hDC, durationText, monoFont_, durationRect, secondary,
+            DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+    }
+    if (playlistDragActive_ && playlistDragHoverIndex_ >= 0 &&
+        static_cast<int>(item.itemID) == playlistDragHoverIndex_) {
+        const COLORREF marker = skin_.IsLoaded() ? skin_.CurrentPalette().accent : TitleIconColor;
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, ui::Scale(2, dpi_)), marker);
+        const HGDIOBJ oldPen = SelectObject(item.hDC, pen);
+        MoveToEx(item.hDC, item.rcItem.left, item.rcItem.top, nullptr);
+        LineTo(item.hDC, item.rcItem.right, item.rcItem.top);
+        SelectObject(item.hDC, oldPen);
+        DeleteObject(pen);
+    }
 
 }
 
@@ -5401,8 +6319,6 @@ void MainWindow::RefreshPlaylist(bool selectCurrent) {
         return;
     }
     const auto oldSelection = SelectedIds();
-    // 重建列表会把滚动位置重置到顶部，先记下原位置，保证播放时列表不跳动。
-    const int previousTop = static_cast<int>(SendMessageW(playlistBox_, LB_GETTOPINDEX, 0, 0));
     SendMessageW(playlistBox_, WM_SETREDRAW, FALSE, 0);
     SendMessageW(playlistBox_, LB_RESETCONTENT, 0, 0);
     for (const AudioTrack& track : playlist_.Tracks()) {
@@ -5428,11 +6344,8 @@ void MainWindow::RefreshPlaylist(bool selectCurrent) {
         const int count = static_cast<int>(SendMessageW(playlistBox_, LB_GETCOUNT, 0, 0));
         for (int i = 0; i < count; ++i) {
             if (static_cast<std::uint64_t>(SendMessageW(playlistBox_, LB_GETITEMDATA, i, 0)) == currentId) {
-                // 当前曲目仍在可视范围内时保持原滚动位置；只有看不见时才滚动到它附近。
-                const int visible = PlaylistVisibleCount();
-                const int top = (i < previousTop || i >= previousTop + visible) ?
-                    std::max(0, i - 3) : previousTop;
-                SendMessageW(playlistBox_, LB_SETTOPINDEX, top, 0);
+                // 当前播放曲目始终置顶为第一首，让高亮指示条出现在列表顶部。
+                SendMessageW(playlistBox_, LB_SETTOPINDEX, i, 0);
                 break;
             }
         }
@@ -5585,6 +6498,14 @@ const AppSettings& MainWindow::Settings() const {
     return settings_;
 }
 
+bool MainWindow::IsSkinActive() const {
+    return skin_.IsLoaded();
+}
+
+SkinManager::Palette MainWindow::SkinPalette() const {
+    return skin_.CurrentPalette();
+}
+
 std::size_t MainWindow::MediaLibraryTrackCount() const {
     return mediaLibrary_.TrackCount();
 }
@@ -5598,6 +6519,119 @@ void MainWindow::SaveSettingsNow() {
     if (hwnd_ != nullptr && !settingsSavedOnClose_) {
         SaveSettings();
     }
+}
+
+void MainWindow::UpdateSliderColors() {
+    if (seekSlider_ == nullptr) {
+        return;
+    }
+    if (skin_.IsLoaded()) {
+        const SkinManager::Palette& palette = skin_.CurrentPalette();
+        ui::SliderColors colors;
+        colors.background = palette.screen;
+        colors.channel = palette.accentDim;
+        colors.active = palette.accent;
+        colors.thumb = palette.accent;
+        colors.useSpectrum = false; // 皮肤模式用主题色，不用经典彩虹频谱
+        colors.transparent = true;  // 透出皮肤图片，不再出现屏幕黑底
+        ui::SetSliderColors(seekSlider_, &colors);
+        ui::SetSliderColors(volumeSlider_, &colors);
+        for (HWND slider : equalizerSliders_) {
+            ui::SetSliderColors(slider, &colors);
+        }
+    } else {
+        ui::SetSliderColors(seekSlider_, nullptr);
+        ui::SetSliderColors(volumeSlider_, nullptr);
+        for (HWND slider : equalizerSliders_) {
+            ui::SetSliderColors(slider, nullptr);
+        }
+    }
+}
+
+bool MainWindow::ApplySkin(const std::wstring& skinName) {
+    const auto same = [](const std::wstring& left, const std::wstring& right) {
+        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+    };
+    const std::vector<SkinManager::SkinInfo> available = SkinManager::AvailableSkins();
+    // 经典界面按钮与其他皮肤统一为同款圆角图标：始终准备一套图标位图，
+    // 取第一套可用皮肤即可（各皮肤图标形状、尺寸完全一致，仅配色不同）。
+    if (!classicIcons_.HasIcon(L"play")) {
+        for (const SkinManager::SkinInfo& info : available) {
+            if (!info.directory.empty()) {
+                classicIcons_.LoadIconsOnly(info.directory);
+                break;
+            }
+        }
+    }
+    std::wstring resolvedId = SkinManager::ClassicSkinId();
+    std::wstring directory;
+    for (const SkinManager::SkinInfo& info : available) {
+        if (same(info.id, skinName) || same(info.name, skinName)) {
+            resolvedId = info.id;
+            directory = info.directory;
+            break;
+        }
+    }
+
+    if (directory.empty()) {
+        skin_.Load(std::wstring());
+    } else if (!skin_.Load(directory)) {
+        // Load 为事务式：失败时当前皮肤与设置保持不变，直接返回即可。
+        return false;
+    }
+    settings_.skinName = resolvedId;
+
+    if (hwnd_ != nullptr) {
+        // 款式切换会改变窗口逻辑尺寸：保持左上角，按新款式重设窗口大小。
+        int logicalWidth = 0;
+        int logicalHeight = 0;
+        SkinWindowSize(logicalWidth, logicalHeight);
+        const int newWidth = ui::Scale(logicalWidth, dpi_);
+        const int newHeight = ui::Scale(logicalHeight, dpi_);
+        RECT current{};
+        if (GetWindowRect(hwnd_, &current) &&
+            (Width(current) != newWidth || Height(current) != newHeight)) {
+            SetWindowPos(hwnd_, nullptr, current.left, current.top, newWidth, newHeight,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            if (!miniMode_) {
+                normalWindowRect_ = RECT{ current.left, current.top,
+                    current.left + newWidth, current.top + newHeight };
+                hasNormalWindowRect_ = true;
+            }
+            MoveAttachedPanels();
+        }
+        UpdateSliderColors();
+        // 经典与皮肤模式的列表框纵向位置不同（20+20 与 24+20），换肤后必须
+        // 重新排版播放列表面板，否则列表框停在旧位置，表头横线与滑块错位。
+        if (playlistWindow_ != nullptr) {
+            LayoutPanel(playlistWindow_);
+        }
+        // 全屏歌词独立于主窗口绘制，换肤时必须重新传入主题色，否则会停留在旧配色。
+        ApplyLyricAppearance();
+        Layout();
+        InvalidateRect(hwnd_, nullptr, TRUE);
+        EnumChildWindows(hwnd_, [](HWND child, LPARAM) -> BOOL {
+            InvalidateRect(child, nullptr, TRUE);
+            UpdateWindow(child);
+            return TRUE;
+        }, 0);
+        UpdateWindow(hwnd_);
+        // 关键：这些面板是独立顶层窗口，其内部的 listbox / 滑块 / 编辑框都是子控件。
+        // 仅重绘父面板不会触发子控件 WM_PAINT，导致换肤后子控件仍是旧配色、
+        // 必须点一下才刷新。这里对面板本身及其所有子控件都强制立即重绘。
+        for (HWND panel : { lyricsWindow_, playlistWindow_, equalizerWindow_ }) {
+            if (panel != nullptr) {
+                InvalidateRect(panel, nullptr, TRUE);
+                EnumChildWindows(panel, [](HWND child, LPARAM) -> BOOL {
+                    InvalidateRect(child, nullptr, TRUE);
+                    UpdateWindow(child);
+                    return TRUE;
+                }, 0);
+                UpdateWindow(panel);
+            }
+        }
+    }
+    return true;
 }
 
 void MainWindow::ApplyAllDefaults() {
@@ -5636,8 +6670,11 @@ void MainWindow::ApplyAllDefaults() {
 
     RECT workArea{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-    const int width = ui::Scale(270, dpi_);
-    const int height = ui::Scale(168, dpi_);
+    int logicalWidth = 0;
+    int logicalHeight = 0;
+    SkinWindowSize(logicalWidth, logicalHeight);
+    const int width = ui::Scale(logicalWidth, dpi_);
+    const int height = ui::Scale(logicalHeight, dpi_);
     const int defaultX = settings_.windowX.value_or(workArea.left + (Width(workArea) - width) / 2);
     const int defaultY = settings_.windowY.value_or(workArea.top + (Height(workArea) - height) / 2);
     const int x = std::clamp<int>(defaultX, workArea.left, std::max(workArea.left, workArea.right - width));
@@ -5677,6 +6714,7 @@ void MainWindow::ApplyAllDefaults() {
         }
     }
     ApplyTopmost();
+    ApplySkin(settings_.skinName);
     RecreateFonts();
     ApplyLyricAppearance();
     ApplyDesktopLyrics();
@@ -5928,8 +6966,18 @@ void MainWindow::ApplyLyricAppearance() {
     if (fullscreenLyrics_ != nullptr) {
         fullscreenLyrics_->SetFontFace(settings_.lyricsFontFace.c_str());
         fullscreenLyrics_->SetFontSize(settings_.fullscreenLyricsFontSize);
-        fullscreenLyrics_->SetColors(settings_.fullscreenLyricsColor, RGB(115, 157, 181), ChromeColor);
-        fullscreenLyrics_->SetGradientColors(settings_.fullscreenLyricsColor2, settings_.fullscreenLyricsColor3);
+        if (skin_.IsLoaded()) {
+            // 全屏歌词是独立顶层窗口，必须显式使用皮肤调色板，不能停留在经典蓝。
+            const SkinManager::Palette& palette = skin_.CurrentPalette();
+            fullscreenLyrics_->SetColors(palette.accent, palette.muted, palette.background);
+            fullscreenLyrics_->SetGradientColors(
+                BlendColors(palette.accent, palette.text, 0.45), palette.text);
+        } else {
+            fullscreenLyrics_->SetColors(settings_.fullscreenLyricsColor,
+                RGB(115, 157, 181), ChromeColor);
+            fullscreenLyrics_->SetGradientColors(settings_.fullscreenLyricsColor2,
+                settings_.fullscreenLyricsColor3);
+        }
     }
     // 桌面歌词切换单线 / 两行后需要立即重新同步歌词行。
     SyncLyricsWindows();
@@ -6092,15 +7140,11 @@ void MainWindow::AutoFitLyricsPanel() {
     const int padding = ui::Scale(18, dpi_) * 2 + ui::Scale(8, dpi_);
     int desiredWidth = widest + padding;
 
-    RECT workArea{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-    HMONITOR monitor = MonitorFromWindow(lyricsWindow_, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO info{ sizeof(info) };
-    if (monitor != nullptr && GetMonitorInfoW(monitor, &info)) {
-        workArea = info.rcWork;
-    }
+    const RECT workArea = WorkAreaForMonitor(
+        MonitorFromWindow(lyricsWindow_, MONITOR_DEFAULTTONEAREST));
     const int workWidth = Width(workArea);
-    const int minWidth = ui::Scale(miniMode_ ? 200 : 270, dpi_);
+    const SkinLayoutSpec lyricsSpec = CurrentSkinLayout();
+    const int minWidth = ui::Scale(miniMode_ ? lyricsSpec.miniWidth : lyricsSpec.width, dpi_);
     const int maxWidth = std::max(minWidth, workWidth * 8 / 10);
     desiredWidth = std::clamp(desiredWidth, minWidth, maxWidth);
 
@@ -6450,6 +7494,123 @@ void MainWindow::AssociateMediaFiles() {
         AppTitle, MB_OK | (success ? MB_ICONINFORMATION : MB_ICONWARNING));
 }
 
+void MainWindow::ImportPlaylistDialog() {
+    IFileOpenDialog* dialog = nullptr;
+    HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog));
+    if (FAILED(result)) {
+        ShowError(ui::HResultMessage(result));
+        return;
+    }
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+    dialog->SetTitle(L"导入播放列表");
+    const COMDLG_FILTERSPEC filters[] = {
+        { L"播放列表文件", L"*.m3u;*.m3u8;*.pls" },
+        { L"所有文件", L"*.*" }
+    };
+    dialog->SetFileTypes(2, filters);
+    dialog->SetFileTypeIndex(1);
+    result = dialog->Show(hwnd_);
+    if (SUCCEEDED(result)) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dialog->GetResult(&item)) && item != nullptr) {
+            wchar_t* path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path != nullptr) {
+                const int added = playlist_.ImportPlaylist(path);
+                if (added < 0) {
+                    ShowError(L"无法读取该播放列表文件。");
+                } else {
+                    UpdateTrackDurations();
+                    if (playlist_.CurrentTrack() == nullptr && !playlist_.Tracks().empty()) {
+                        playlist_.SelectFirst();
+                        LoadLyrics(playlist_.CurrentTrack());
+                    }
+                    RefreshPlaylist(playlist_.CurrentTrack() != nullptr);
+                    InvalidateRect(hwnd_, &bottomRect_, FALSE);
+                    SaveSettingsNow();
+                    if (added == 0) {
+                        MessageBoxW(hwnd_, L"播放列表内没有可添加的新歌曲。", L"导入播放列表",
+                            MB_OK | MB_ICONINFORMATION);
+                    }
+                }
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+    } else if (result != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        ShowError(ui::HResultMessage(result));
+    }
+    dialog->Release();
+}
+
+void MainWindow::ExportPlaylistDialog() {
+    IFileSaveDialog* dialog = nullptr;
+    HRESULT result = CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog));
+    if (FAILED(result)) {
+        ShowError(ui::HResultMessage(result));
+        return;
+    }
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST |
+        FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+    dialog->SetTitle(L"导出播放列表");
+    const COMDLG_FILTERSPEC filters[] = {
+        { L"M3U8 播放列表", L"*.m3u8" },
+        { L"M3U 播放列表", L"*.m3u" },
+        { L"PLS 播放列表", L"*.pls" }
+    };
+    dialog->SetFileTypes(3, filters);
+    dialog->SetFileTypeIndex(1);
+    dialog->SetDefaultExtension(L"m3u8");
+    dialog->SetFileName(L"播放列表.m3u8");
+    result = dialog->Show(hwnd_);
+    if (SUCCEEDED(result)) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dialog->GetResult(&item)) && item != nullptr) {
+            wchar_t* path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path != nullptr) {
+                const int exported = playlist_.ExportPlaylist(path);
+                if (exported < 0) {
+                    ShowError(L"无法写入所选位置，播放列表未导出。");
+                } else {
+                    std::wstring message = L"已导出 " + std::to_wstring(exported) + L" 首歌曲。";
+                    MessageBoxW(hwnd_, message.c_str(), L"导出播放列表", MB_OK | MB_ICONINFORMATION);
+                }
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+    } else if (result != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        ShowError(ui::HResultMessage(result));
+    }
+    dialog->Release();
+}
+
+void MainWindow::FocusCurrentTrack() {
+    const AudioTrack* current = playlist_.CurrentTrack();
+    if (current == nullptr || playlistBox_ == nullptr) {
+        return;
+    }
+    const int count = static_cast<int>(SendMessageW(playlistBox_, LB_GETCOUNT, 0, 0));
+    for (int index = 0; index < count; ++index) {
+        if (static_cast<std::uint64_t>(SendMessageW(playlistBox_, LB_GETITEMDATA, index, 0)) != current->id) {
+            continue;
+        }
+        SendMessageW(playlistBox_, LB_SETSEL, FALSE, static_cast<LPARAM>(-1));
+        SendMessageW(playlistBox_, LB_SETSEL, TRUE, index);
+        SendMessageW(playlistBox_, LB_SETCARETINDEX, index, FALSE);
+        // 当前曲目置顶为第一首，高亮指示条显示在列表顶部。
+        SetPlaylistTopIndex(index);
+        InvalidateRect(playlistBox_, nullptr, FALSE);
+        EnableWindow(removeButton_, TRUE);
+        break;
+    }
+}
+
 void MainWindow::AddFilesDialog() {
     IFileOpenDialog* dialog = nullptr;
     HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
@@ -6586,14 +7747,24 @@ void MainWindow::ClearPlaylist() {
 }
 
 void MainWindow::SortByName() {
+    settings_.playlistSortColumn = static_cast<int>(PlaylistColumn::Title);
+    settings_.playlistSortAscending = true;
     playlist_.SortByName();
     RefreshPlaylist(true);
+    if (playlistWindow_ != nullptr) {
+        InvalidateRect(playlistWindow_, nullptr, FALSE);
+    }
     InvalidateRect(hwnd_, &bottomRect_, FALSE);
 }
 
 void MainWindow::SortByPath() {
+    settings_.playlistSortColumn = static_cast<int>(PlaylistColumn::Number);
+    settings_.playlistSortAscending = true;
     playlist_.SortByPath();
     RefreshPlaylist(true);
+    if (playlistWindow_ != nullptr) {
+        InvalidateRect(playlistWindow_, nullptr, FALSE);
+    }
     InvalidateRect(hwnd_, &bottomRect_, FALSE);
 }
 
@@ -6655,6 +7826,13 @@ void MainWindow::ShowPlaylistMenu(POINT screenPoint) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_SORT_NAME, L"按文件名排序");
     AppendMenuW(menu, MF_STRING, IDM_SORT_PATH, L"按完整路径排序");
+    AppendMenuW(menu, MF_STRING, IDM_SORT_ARTIST, L"按歌手排序");
+    AppendMenuW(menu, MF_STRING, IDM_SORT_ALBUM, L"按专辑排序");
+    AppendMenuW(menu, MF_STRING, IDM_SORT_DURATION, L"按时长排序");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_IMPORT_PLAYLIST, L"导入列表（M3U/PLS）...");
+    AppendMenuW(menu, MF_STRING, IDM_EXPORT_PLAYLIST, L"导出列表（M3U/PLS）...");
+    AppendMenuW(menu, MF_STRING, IDM_LOCATE_CURRENT, L"定位当前播放歌曲");
     const bool selected = !SelectedIds().empty();
     EnableMenuItem(menu, IDM_SELECT_ALL, MF_BYCOMMAND | (playlist_.Tracks().empty() ? MF_GRAYED : MF_ENABLED));
     EnableMenuItem(menu, IDM_PLAY_SELECTED, MF_BYCOMMAND | (selected ? MF_ENABLED : MF_GRAYED));
@@ -6662,6 +7840,8 @@ void MainWindow::ShowPlaylistMenu(POINT screenPoint) {
     EnableMenuItem(menu, IDM_CONVERT_FORMAT, MF_BYCOMMAND | (selected ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_BROWSE_FILE, MF_BYCOMMAND | (selected ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_CLEAR_LIST, MF_BYCOMMAND | (playlist_.Tracks().empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(menu, IDM_LOCATE_CURRENT, MF_BYCOMMAND |
+        (playlist_.CurrentTrack() != nullptr ? MF_ENABLED : MF_GRAYED));
     const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
         screenPoint.x, screenPoint.y, 0, hwnd_, nullptr);
     DestroyMenu(menu);
@@ -6726,24 +7906,80 @@ void MainWindow::ShowPlaylistTooltip(int item) {
     POINT bottomRight{ itemRect.right, itemRect.bottom };
     ClientToScreen(playlistBox_, &topLeft);
     ClientToScreen(playlistBox_, &bottomRight);
-    const RECT itemScreen{ topLeft.x, topLeft.y, bottomRight.x, bottomRight.y };
+    PositionTrackTooltip({ topLeft.x, topLeft.y, bottomRight.x, bottomRight.y });
+}
+
+void MainWindow::PositionTrackTooltip(const RECT& targetScreen) {
+    if (tooltip_ == nullptr) {
+        return;
+    }
     RECT tip{};
     GetWindowRect(tooltip_, &tip);
     const int tipWidth = Width(tip);
     const int tipHeight = Height(tip);
-    HMONITOR monitor = MonitorFromRect(&itemScreen, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO monitorInfo{ sizeof(monitorInfo) };
-    RECT workArea{};
-    if (GetMonitorInfoW(monitor, &monitorInfo)) {
-        workArea = monitorInfo.rcWork;
-    } else {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-    }
-    const int x = std::clamp(itemScreen.left + (Width(itemScreen) - tipWidth) / 2,
+    const RECT workArea = WorkAreaForMonitor(
+        MonitorFromRect(&targetScreen, MONITOR_DEFAULTTONEAREST));
+    const int x = std::clamp(targetScreen.left + (Width(targetScreen) - tipWidth) / 2,
         workArea.left, std::max(workArea.left, workArea.right - tipWidth));
-    const int y = std::clamp(itemScreen.bottom + ui::Scale(4, dpi_),
+    const int y = std::clamp(targetScreen.bottom + ui::Scale(4, dpi_),
         workArea.top, std::max(workArea.top, workArea.bottom - tipHeight));
     SendMessageW(tooltip_, TTM_TRACKPOSITION, 0, MAKELPARAM(x, y));
+}
+
+void MainWindow::UpdateTitleTooltip(const POINT& clientPoint) {
+    const UINT hovered = PtInRect(&minimizeIconRect_, clientPoint) ? IDC_MINIMIZE_BUTTON
+        : PtInRect(&closeIconRect_, clientPoint) ? IDC_CLOSE_BUTTON : 0;
+    if (hovered != titleTipPending_) {
+        HideTitleTooltip();
+        titleTipPending_ = hovered;
+        // 停留时间与系统提示框的默认初始延时一致。
+        if (hovered != 0 && tooltip_ != nullptr) {
+            SetTimer(hwnd_, IDT_TITLE_TOOLTIP, GetDoubleClickTime() * 3 / 4, nullptr);
+        }
+    }
+    if (!titleTipTracking_) {
+        TRACKMOUSEEVENT tracking{ sizeof(tracking), TME_LEAVE, hwnd_, 0 };
+        titleTipTracking_ = TrackMouseEvent(&tracking) != FALSE;
+    }
+}
+
+void MainWindow::HideTitleTooltip() {
+    KillTimer(hwnd_, IDT_TITLE_TOOLTIP);
+    titleTipPending_ = 0;
+    if (titleTipActive_ != 0 && tooltip_ != nullptr) {
+        TOOLINFOW tool{ sizeof(tool) };
+        tool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+        tool.hwnd = hwnd_;
+        tool.uId = titleTipActive_;
+        SendMessageW(tooltip_, TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&tool));
+        titleTipActive_ = 0;
+    }
+}
+
+void MainWindow::ShowTitleTooltip() {
+    const UINT id = titleTipPending_;
+    const RECT target = id == IDC_MINIMIZE_BUTTON ? minimizeIconRect_
+        : id == IDC_CLOSE_BUTTON ? closeIconRect_ : RECT{};
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    ScreenToClient(hwnd_, &cursor);
+    if (tooltip_ == nullptr || id == 0 || !PtInRect(&target, cursor)) {
+        titleTipPending_ = 0;
+        return;
+    }
+    TOOLINFOW tool{ sizeof(tool) };
+    tool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+    tool.hwnd = hwnd_;
+    tool.uId = id;
+    tool.lpszText = LPSTR_TEXTCALLBACKW;
+    SendMessageW(tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
+    SendMessageW(tooltip_, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool));
+    titleTipActive_ = id;
+    POINT topLeft{ target.left, target.top };
+    POINT bottomRight{ target.right, target.bottom };
+    ClientToScreen(hwnd_, &topLeft);
+    ClientToScreen(hwnd_, &bottomRight);
+    PositionTrackTooltip({ topLeft.x, topLeft.y, bottomRight.x, bottomRight.y });
 }
 
 void MainWindow::UpdatePlaylistAddTooltipRect() {
@@ -7329,6 +8565,12 @@ void MainWindow::ExecutePlaylistCommand(int command) {
     case IDM_CLEAR_LIST: ClearPlaylist(); break;
     case IDM_SORT_NAME: SortByName(); break;
     case IDM_SORT_PATH: SortByPath(); break;
+    case IDM_SORT_ARTIST: SortPlaylistColumn(static_cast<int>(PlaylistColumn::Artist)); break;
+    case IDM_SORT_ALBUM: SortPlaylistColumn(static_cast<int>(PlaylistColumn::Album)); break;
+    case IDM_SORT_DURATION: SortPlaylistColumn(static_cast<int>(PlaylistColumn::Duration)); break;
+    case IDM_IMPORT_PLAYLIST: ImportPlaylistDialog(); break;
+    case IDM_EXPORT_PLAYLIST: ExportPlaylistDialog(); break;
+    case IDM_LOCATE_CURRENT: FocusCurrentTrack(); break;
     case IDM_NEW_PLAYLIST: CreatePlaylist(); break;
     case IDM_CONVERT_FORMAT: ShowConvertDialog(); break;
     case IDM_BROWSE_FILE: {

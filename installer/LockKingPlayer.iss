@@ -1,6 +1,6 @@
 #define MyAppName "开锁哥17787860873"
-#define MyAppVersion "1.0.2.0"
-#define MyAppPublisher "周师"
+#define MyAppVersion "1.0.3.0"
+#define MyAppPublisher "周师开锁服务部"
 #define MyAppURL "https://www.zsfks.top/"
 #define MyAppExeName "开锁哥17787860873.exe"
 
@@ -21,7 +21,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=License.zh-CN.txt
 ShowLanguageDialog=no
 OutputDir=..\publish-native
-OutputBaseFilename=LockKingPlayerSetup_1.0.2.0_x86
+OutputBaseFilename=LockKingPlayerSetup_1.0.3.0_x86
 SetupIconFile=..\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
@@ -32,7 +32,7 @@ CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription={#MyAppName} 安装程序
+VersionInfoDescription=开锁哥音乐播放器 安装版
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoCopyright=Copyright (c) 2026 周师
@@ -67,6 +67,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Files]
 Source: "..\build-native\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build-native\LockKingPlayerCore.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\skins\*"; DestDir: "{app}\skins"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "settings.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

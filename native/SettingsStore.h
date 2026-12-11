@@ -45,6 +45,8 @@ struct SavedWindowBounds {
 };
 
 struct AppSettings {
+    // 当前皮肤标识；"经典界面" 表示不使用皮肤，其余为 skins 下的目录名。
+    std::wstring skinName = L"经典界面";
     int volume = 50;
     bool isMuted = false;
     // 播放声音淡入淡出（开始/恢复播放时淡入，暂停/停止时淡出）。
@@ -58,6 +60,9 @@ struct AppSettings {
     std::wstring currentTrackPath;
     std::vector<SavedPlaylist> playlists;
     int currentPlaylistIndex = 0;
+    // 播放列表列排序状态（0=序号 1=标题 2=歌手 3=专辑 4=时长）。
+    int playlistSortColumn = 0;
+    bool playlistSortAscending = true;
     std::optional<int> windowX = 605;
     std::optional<int> windowY = 167;
     int windowWidth = 270;
@@ -68,7 +73,7 @@ struct AppSettings {
     int miniLyricsWidth = 322;
     std::optional<SavedWindowBounds> miniLyricsWindow = SavedWindowBounds{ 933, 16, 322, 25, true, true, 200, 0 };
     std::optional<SavedWindowBounds> lyricsWindow = SavedWindowBounds{ 875, 167, 322, 484, true, true, 270, 0 };
-    std::optional<SavedWindowBounds> playlistWindow = SavedWindowBounds{ 605, 335, 270, 316, true, true, 0, 168 };
+    std::optional<SavedWindowBounds> playlistWindow = SavedWindowBounds{ 605, 335, 270, 200, true, true, 0, 168 };
     std::optional<SavedWindowBounds> equalizerWindow = SavedWindowBounds{ 605, 651, 270, 168, true, false, 0, 484 };
     bool alwaysOnTop = false;
     bool equalizerEnabled = true;
@@ -101,6 +106,9 @@ struct AppSettings {
     COLORREF fullscreenLyricsColor2 = RGB(128, 128, 128);
     COLORREF fullscreenLyricsColor3 = RGB(255, 0, 128);
 };
+
+// 当前进程是否运行在 MSIX / Store 包内。
+bool IsStorePackage();
 
 class SettingsStore {
 public:

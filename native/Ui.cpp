@@ -98,7 +98,11 @@ void DrawGradientText(HDC dc, const std::wstring& text, HFONT font, const RECT& 
             maskFont = CreateFontIndirectW(&lf);
         }
     }
-    const HGDIOBJ oldFont = SelectObject(mem, maskFont != nullptr ? maskFont : font);
+    // 字体为空时退回系统默认字体（即内存 DC 初始选中的 SYSTEM_FONT），
+    // SelectObject 不接受空句柄。
+    const HGDIOBJ safeFont = maskFont != nullptr ? maskFont
+        : (font != nullptr ? font : GetStockObject(SYSTEM_FONT));
+    const HGDIOBJ oldFont = SelectObject(mem, safeFont);
     SetBkMode(mem, TRANSPARENT);
     SetTextColor(mem, RGB(255, 255, 255));
     RECT local{ 0, 0, width, height };
@@ -266,6 +270,30 @@ void SnapRectToPlayerWindows(HWND self, RECT* moving) {
         moving->top += bestDy;
         moving->bottom += bestDy;
     }
+}
+
+namespace {
+
+constexpr wchar_t HandCursorPreviousProcProperty[] = L"LockKingUiHandCursorPreviousProc";
+
+LRESULT CALLBACK HandCursorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_SETCURSOR && IsWindowEnabled(hwnd)) {
+        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+        return TRUE;
+    }
+    const auto previous = reinterpret_cast<WNDPROC>(GetPropW(hwnd, HandCursorPreviousProcProperty));
+    return CallWindowProcW(previous, hwnd, message, wParam, lParam);
+}
+
+} // namespace
+
+void SubclassHandCursor(HWND window) {
+    if (window == nullptr || GetPropW(window, HandCursorPreviousProcProperty) != nullptr) {
+        return;
+    }
+    const LONG_PTR previous = GetWindowLongPtrW(window, GWLP_WNDPROC);
+    SetPropW(window, HandCursorPreviousProcProperty, reinterpret_cast<HANDLE>(previous));
+    SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HandCursorProc));
 }
 
 } // namespace lockking::ui

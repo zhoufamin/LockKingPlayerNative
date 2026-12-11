@@ -5,6 +5,11 @@
 IDI_APP_ICON ICON "..\\logo.ico"
 1 RT_MANIFEST "app.manifest"
 
+#ifdef LOCKKING_EMBED_SKINS
+// 绿色版把全部皮肤打进单个 EXE，运行时解压到临时目录使用。
+1000 RCDATA "skins.pack"
+#endif
+
 IDD_RENAME_PLAYLIST DIALOGEX 0, 0, 220, 80
 STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "重命名播放列表"
@@ -26,7 +31,7 @@ BEGIN
     LTEXT           "经典本地音乐播放器", -1, 56, 33, 178, 12
     LTEXT           "开锁哥17787860873是一款轻巧实用的本地音乐播放器，支持多种音频格式、播放列表、歌词显示、频谱、均衡器和迷你模式，为您提供简洁流畅的音乐播放体验。",
                     -1, 14, 57, 222, 42
-    LTEXT           "软件版本：1.0.2.0", -1, 14, 109, 220, 12
+    LTEXT           "软件版本：1.0.3.0", -1, 14, 109, 220, 12
     LTEXT           "作者：周师", -1, 14, 127, 220, 12
     LTEXT           "QQ：471623454", -1, 14, 145, 220, 12
     CONTROL         "邮箱：zsfks@qq.com", IDC_ABOUT_EMAIL, "Static",
@@ -147,6 +152,11 @@ BEGIN
     LTEXT           "1000 毫秒", IDC_PLAY_FADE_DURATION_VAL, 228, 122, 68, 10
     LTEXT           "将选中的音频文件转换为其他格式；关联后可双击音频/视频文件用本播放器打开。勾选淡入淡出后，开始或恢复播放时声音渐入，暂停或停止时声音渐出。", IDC_TOOL_HINT, 86, 144, 230, 46
 
+    LTEXT           "界面皮肤：", IDC_SKIN_LABEL, 86, 34, 46, 12
+    COMBOBOX        IDC_SKIN_LIST, 134, 32, 112, 80, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "选择后立即生效。“经典界面”为无皮肤外观；皮肤文件放在安装目录下的 skins 文件夹中。", IDC_SKIN_HINT, 86, 62, 230, 34
+    CONTROL         "打开皮肤目录...", IDC_SKIN_OPEN_FOLDER, "Button", BS_OWNERDRAW | WS_TABSTOP, 252, 32, 64, 18
+
     CONTROL         "", IDC_SETTINGS_FOOTER_DIVIDER, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 7, 232, 316, 1
     LTEXT           "相关链接：", -1, 7, 242, 46, 10
     CONTROL         "开锁哥官网", IDC_SETTINGS_WEBSITE_LINK, "Static", SS_LEFT | SS_NOTIFY | WS_CHILD | WS_VISIBLE, 54, 242, 44, 10
@@ -156,8 +166,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,2,0
- PRODUCTVERSION 1,0,2,0
+ FILEVERSION 1,0,3,0
+ PRODUCTVERSION 1,0,3,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -170,11 +180,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "周师开锁服务部"
             VALUE "FileDescription", "开锁哥17787860873 音乐播放器"
-            VALUE "FileVersion", "1.0.2.0"
+            VALUE "FileVersion", "1.0.3.0"
             VALUE "InternalName", "开锁哥17787860873"
             VALUE "OriginalFilename", "开锁哥17787860873.exe"
             VALUE "ProductName", "开锁哥17787860873"
-            VALUE "ProductVersion", "1.0.2.0"
+            VALUE "ProductVersion", "1.0.3.0"
         END
     END
     BLOCK "VarFileInfo"

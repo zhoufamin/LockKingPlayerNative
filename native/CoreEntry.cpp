@@ -16,7 +16,8 @@ HINSTANCE g_appInstance = nullptr;
 void EnableDpiAwareness() {
     using SetContext = BOOL(WINAPI*)(HANDLE);
     const HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    const auto setContext = reinterpret_cast<SetContext>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
+    const auto setContext = user32 != nullptr
+        ? reinterpret_cast<SetContext>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")) : nullptr;
     if (setContext != nullptr && setContext(reinterpret_cast<HANDLE>(-4))) {
         return;
     }

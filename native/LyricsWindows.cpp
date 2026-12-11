@@ -413,8 +413,8 @@ void DesktopLyricsWindow::Paint() {
                 spans[spanCount].span = (std::max)(1, static_cast<int>(textSize.cx));
                 ++spanCount;
             }
-            // 卡拉OK：只有当前行扫光；还没唱到的下一行压暗等待，
-            // 已唱完的那一排保持完整颜色，等待下一组。
+            // 卡拉OK：只有当前行扫光；另一排总是待唱句，压暗等待。
+            // 当前句唱完后该排会立即装入再下一句，因此不存在停留的已唱排。
             if (karaokeProgress_ >= 0.0 && currentRow) {
                 SetTextColor(dc, RGB(178, 178, 178));
                 DrawTextW(dc, line.c_str(), static_cast<int>(line.size()), &rowRect, flags);
