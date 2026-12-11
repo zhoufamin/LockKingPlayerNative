@@ -37,7 +37,7 @@ jobs:
 
       - name: Generate bundled skins
         shell: pwsh
-        run: python .\tools\generate_skins.py
+        run: python -X utf8 .\tools\generate_skins.py
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
