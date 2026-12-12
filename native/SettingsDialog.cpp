@@ -531,7 +531,7 @@ void InitAboutPage(HWND dialog) {
     SetDlgItemTextW(dialog, IDC_ABOUT_META1, L"作者：");
     SetDlgItemTextW(dialog, IDC_ABOUT_AUTHOR, L"周师");
     SetDlgItemTextW(dialog, IDC_ABOUT_META2, L"版权所有：周师开锁服务部");
-    SetDlgItemTextW(dialog, IDC_ABOUT_META3, L"版本：1.0.3.0");
+    SetDlgItemTextW(dialog, IDC_ABOUT_META3, L"版本：1.0.6.0");
     SetDlgItemTextW(dialog, IDC_ABOUT_META4, L"日期：2026-12-05");
     const std::wstring intro =
         L"开锁哥17787860873 是一款轻巧的 Windows 音乐播放器，\r\n"

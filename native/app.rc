@@ -31,7 +31,7 @@ BEGIN
     LTEXT           "经典本地音乐播放器", -1, 56, 33, 178, 12
     LTEXT           "开锁哥17787860873是一款轻巧实用的本地音乐播放器，支持多种音频格式、播放列表、歌词显示、频谱、均衡器和迷你模式，为您提供简洁流畅的音乐播放体验。",
                     -1, 14, 57, 222, 42
-    LTEXT           "软件版本：1.0.3.0", -1, 14, 109, 220, 12
+    LTEXT           "软件版本：1.0.6.0", -1, 14, 109, 220, 12
     LTEXT           "作者：周师", -1, 14, 127, 220, 12
     LTEXT           "QQ：471623454", -1, 14, 145, 220, 12
     CONTROL         "邮箱：zsfks@qq.com", IDC_ABOUT_EMAIL, "Static",
@@ -166,8 +166,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,3,0
- PRODUCTVERSION 1,0,3,0
+ FILEVERSION 1,0,6,0
+ PRODUCTVERSION 1,0,6,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -180,11 +180,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "周师开锁服务部"
             VALUE "FileDescription", "开锁哥17787860873 音乐播放器"
-            VALUE "FileVersion", "1.0.3.0"
+            VALUE "FileVersion", "1.0.6.0"
             VALUE "InternalName", "开锁哥17787860873"
             VALUE "OriginalFilename", "开锁哥17787860873.exe"
             VALUE "ProductName", "开锁哥17787860873"
-            VALUE "ProductVersion", "1.0.3.0"
+            VALUE "ProductVersion", "1.0.6.0"
         END
     END
     BLOCK "VarFileInfo"

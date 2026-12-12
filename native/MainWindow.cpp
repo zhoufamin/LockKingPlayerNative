@@ -48,6 +48,7 @@ constexpr UINT WmAppMediaLibraryChanged = WM_APP + 20;
 constexpr UINT WmAppApplyMediaLibrary = WM_APP + 21;
 constexpr UINT WmAppMetadataReady = WM_APP + 22;
 constexpr UINT WmAppUpdateAvailable = WM_APP + 23;
+constexpr UINT WmAppRestorePlaylistScroll = WM_APP + 24;
 constexpr int IdcUpdateDownload = 9201;
 constexpr int IdcUpdateLater = 9202;
 constexpr int IdcUpdateClose = 9203;
@@ -3951,6 +3952,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
 
+    case WmAppRestorePlaylistScroll:
+        SetPlaylistTopIndex(static_cast<int>(wParam));
+        return 0;
+
     case WmAppMetadataReady: {
         bool changed = false;
         if (metadataWorker_) {
@@ -4543,9 +4548,9 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             } else if (control == closeButton_) {
                 tooltipText_ = L"关闭播放器";
             } else if (control == addFilesButton_) {
-                tooltipText_ = L"添加音乐文件 (F9)";
+                tooltipText_ = L"添加音乐文件 (F8)";
             } else if (control == addFolderButton_) {
-                tooltipText_ = L"添加文件夹中的音乐 (F10)";
+                tooltipText_ = L"添加文件夹中的音乐 (F9)";
             } else if (control == removeButton_) {
                 tooltipText_ = L"移除选中音乐 (Delete)";
             } else if (control == clearButton_) {
@@ -4972,6 +4977,12 @@ void MainWindow::ToggleMiniMode(bool saveSettings) {
 
         miniMode_ = true;
         SetWindowTextW(miniButton_, L"❐");
+        // 迷你模式不占用任务栏，仅保留桌面上的迷你窗口。
+        LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        exStyle = (exStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
+        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         if (IsZoomed(hwnd_)) {
             ShowWindow(hwnd_, SW_RESTORE);
         }
@@ -5004,6 +5015,12 @@ void MainWindow::ToggleMiniMode(bool saveSettings) {
         }
         miniMode_ = false;
         SetWindowTextW(miniButton_, L"▣");
+        // 退出迷你模式后恢复任务栏图标。
+        LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        exStyle = (exStyle & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW;
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
+        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         RECT restored = normalWindowRect_;
         if (!hasNormalWindowRect_) {
             GetWindowRect(hwnd_, &restored);
@@ -6318,6 +6335,8 @@ void MainWindow::RefreshPlaylist(bool selectCurrent) {
     if (playlistBox_ == nullptr) {
         return;
     }
+    // 重建内容会重置滚动位置，先记下用户当前看到的顶部索引。
+    const int previousTop = static_cast<int>(SendMessageW(playlistBox_, LB_GETTOPINDEX, 0, 0));
     const auto oldSelection = SelectedIds();
     SendMessageW(playlistBox_, WM_SETREDRAW, FALSE, 0);
     SendMessageW(playlistBox_, LB_RESETCONTENT, 0, 0);
@@ -6338,17 +6357,27 @@ void MainWindow::RefreshPlaylist(bool selectCurrent) {
         }
     }
     SendMessageW(playlistBox_, WM_SETREDRAW, TRUE, 0);
-    if (selectCurrent && playlist_.CurrentTrack()) {
-        // 搜索过滤后，列表索引与播放列表索引不再一致，按曲目 id 定位。
-        const std::uint64_t currentId = playlist_.CurrentId();
-        const int count = static_cast<int>(SendMessageW(playlistBox_, LB_GETCOUNT, 0, 0));
-        for (int i = 0; i < count; ++i) {
-            if (static_cast<std::uint64_t>(SendMessageW(playlistBox_, LB_GETITEMDATA, i, 0)) == currentId) {
-                // 当前播放曲目始终置顶为第一首，让高亮指示条出现在列表顶部。
-                SendMessageW(playlistBox_, LB_SETTOPINDEX, i, 0);
+    if (selectCurrent) {
+        // 双击播放后保持原有滚动位置，仅当当前曲目不在可视范围内时最小幅度滚动。
+        // 重建列表时列表框会把选中项滚到可见区边缘，因此等本条消息处理完再恢复位置。
+        int targetTop = previousTop;
+        if (playlist_.CurrentTrack() != nullptr) {
+            const std::uint64_t currentId = playlist_.CurrentId();
+            const int count = static_cast<int>(SendMessageW(playlistBox_, LB_GETCOUNT, 0, 0));
+            const int visible = (std::max)(1, PlaylistVisibleCount());
+            for (int index = 0; index < count; ++index) {
+                if (static_cast<std::uint64_t>(SendMessageW(playlistBox_, LB_GETITEMDATA, index, 0)) != currentId) {
+                    continue;
+                }
+                if (index < previousTop) {
+                    targetTop = index;
+                } else if (index >= previousTop + visible) {
+                    targetTop = index - visible + 1;
+                }
                 break;
             }
         }
+        PostMessageW(hwnd_, WmAppRestorePlaylistScroll, static_cast<WPARAM>(targetTop), 0);
     }
     InvalidateRect(playlistBox_, nullptr, TRUE);
     UpdatePlaylistWindowTitle();

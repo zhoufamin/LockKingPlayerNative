@@ -17,7 +17,7 @@
 
 官网下载：https://www.zsfks.top/player.php
 
-当前版本：1.0.3.0。发布文件为需要安装的 EXE 安装包，安装后由外壳程序 `开锁哥17787860873.exe` 与核心组件 `LockKingPlayerCore.dll` 组成（绿色版为独立单 exe），支持 Windows 7 SP1、8、8.1、10 和 11。
+当前版本：1.0.6.0。发布文件为需要安装的 EXE 安装包，安装后由外壳程序 `开锁哥17787860873.exe` 与核心组件 `LockKingPlayerCore.dll` 组成（绿色版为独立单 exe），支持 Windows 7 SP1、8、8.1、10 和 11。
 
 ## 从源码构建
 
@@ -29,7 +29,7 @@ msbuild .\native\LockKingPlayerNative.vcxproj /m /p:Configuration=Release /p:Pla
 & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' .\installer\LockKingPlayer.iss
 ```
 
-输出安装包：`publish-native/LockKingPlayerSetup_1.0.3.0_x86.exe`。安装与卸载均为简体中文界面，提供安装位置选择、开始菜单、可选桌面快捷方式及卸载程序，不删除用户已有的播放列表和设置。
+输出安装包：`publish-native/LockKingPlayerSetup_1.0.6.0_x86.exe`。安装与卸载均为简体中文界面，提供安装位置选择、开始菜单、可选桌面快捷方式及卸载程序，不删除用户已有的播放列表和设置。
 
 `skins/` 下的七套内置皮肤由 `tools/generate_skins.py` 用 Python 标准库生成，仓库只保留各皮肤的 `skin.ini` 配色配置，不提交生成的 BMP 位图或 `native/skins.pack`。若需修改配色后重新生成，运行 `python tools/generate_skins.py` 再重新构建安装包即可。自定义皮肤目录需至少包含 `player_skin.bmp`、`mini_skin.bmp`，其余按钮与面板位图命名可参照内置皮肤。切换到资源不完整的皮肤时会保留当前皮肤，不会让界面退回无皮肤状态。可选的 `skin.ini` 支持 UTF-8、UTF-8 BOM、UTF-16 LE/BE 编码，`[Skin]` 节可配置 `Name`（显示名称）、`Accent`、`AccentDim`、`Text`、`Muted`、`Border`、`Background`、`Screen`、`TitleTop`、`TitleBottom`、`BodyTop`、`BodyBottom` 等主题色（`#RRGGBB` 或 `R,G,B`），播放器文字、频谱、按钮底色与列表颜色会随皮肤一起变化。按钮位图（如 `play.bmp`）请做成 32 位带 alpha 通道的透明图片：背景 alpha=0、图标 alpha=255、边缘用半透明抗锯齿，程序会用 alpha 混合绘制并透出下方皮肤背景；24 位位图仍按洋红透明键兼容。
 
@@ -47,4 +47,4 @@ OGG 解码使用 `stb_vorbis`，保留原文件中的 MIT/Public Domain 双许�
 
 本项目计划使用 “Free code signing provided by SignPath.io, certificate by SignPath Foundation”。作者、审核者和批准者初始均为周师，相关账号必须启用多重身份验证（MFA）。
 
-签名对象为 `LockKingPlayerSetup_1.0.3.0_x86.exe` 安装包，而非独立运行的绿色版 EXE。每次签名发布都应人工批准，并核对源码提交、GitHub Actions 构建记录及 SHA-256。SignPath 获批前的发布文件必须明确标注为未签名；获批后也不将代码签名等同于所有设备必然通过 SmartScreen 或智能应用控制。
+签名对象为 `LockKingPlayerSetup_1.0.6.0_x86.exe` 安装包，而非独立运行的绿色版 EXE。每次签名发布都应人工批准，并核对源码提交、GitHub Actions 构建记录及 SHA-256。SignPath 获批前的发布文件必须明确标注为未签名；获批后也不将代码签名等同于所有设备必然通过 SmartScreen 或智能应用控制。

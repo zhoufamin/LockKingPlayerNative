@@ -1,5 +1,5 @@
 #define MyAppName "开锁哥17787860873"
-#define MyAppVersion "1.0.3.0"
+#define MyAppVersion "1.0.6.0"
 #define MyAppPublisher "周师开锁服务部"
 #define MyAppURL "https://www.zsfks.top/"
 #define MyAppExeName "开锁哥17787860873.exe"
@@ -21,7 +21,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=License.zh-CN.txt
 ShowLanguageDialog=no
 OutputDir=..\publish-native
-OutputBaseFilename=LockKingPlayerSetup_1.0.3.0_x86
+OutputBaseFilename=LockKingPlayerSetup_1.0.6.0_x86
 SetupIconFile=..\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
