@@ -13,6 +13,7 @@
 
 #include "LrcReader.h"
 #include "LyricsWindows.h"
+#include "OnlineLyrics.h"
 #include "MediaEnginePlayer.h"
 #include "MediaLibrary.h"
 #include "Playlist.h"
@@ -23,6 +24,7 @@
 namespace lockking {
 
 class MetadataWorker;
+class OnlineLyricsWorker;
 class UpdateChecker;
 
 // 皮肤界面款式布局规格：以 96 DPI 逻辑像素描述窗口尺寸与各控件位置。
@@ -119,11 +121,15 @@ private:
     void RenamePlaylist(int index);
     void ApplyTopmost();
     void MinimizeToTray();
+    bool AddTrayIcon();
     void RestoreFromTray();
     void RemoveTrayIcon();
     void DestroyPanelWindows();
     void ToggleMiniMode(bool saveSettings = true);
-    void ShowLogoMenu();
+    // 屏幕坐标为空时从标题栏图标下方弹出。
+    void ShowLogoMenu(POINT* screenPoint = nullptr);
+    // 歌词菜单（编辑/搜索歌词、卡拉OK、桌面/全屏歌词）；面板与迷你歌词条共用。
+    void ShowLyricsContextMenu(POINT screen);
     void UpdateSpectrum();
     void DrawSpectrumVariant(HDC dc, const RECT& area, bool usingSkin);
     void DrawIdleVisual(HDC dc, const RECT& area, const SkinManager::Palette& palette);
@@ -152,7 +158,17 @@ private:
     void RefreshPlaylist(bool selectCurrent = false);
     void UpdateTrackDurations();
     void LoadLyrics(const AudioTrack* track);
+    void RequestOnlineLyrics(const AudioTrack& track);
     void UpdateLyrics(double position);
+    // 手动搜索歌词：弹出关键字输入与候选列表，选中后下载并替换当前歌词。
+    void OpenLyricsSearchDialog();
+    void CloseLyricsSearchDialog();
+    void StartLyricsSearch();
+    void ApplyLyricsSearchSelection();
+    // 当前候选没有歌词时，自动尝试列表中的下一首。
+    void TryNextLyricsCandidate();
+    static INT_PTR CALLBACK LyricsSearchDialogProc(HWND dialog, UINT message, WPARAM wParam,
+        LPARAM lParam);
     void ResetPlaybackDisplay();
     void UpdateProgress();
     void RememberMiniLyricsLayout();
@@ -311,6 +327,7 @@ private:
     Playlist playlist_;
     Playlist playbackQueue_;
     std::unique_ptr<MetadataWorker> metadataWorker_;
+    std::unique_ptr<OnlineLyricsWorker> onlineLyricsWorker_;
     std::unique_ptr<UpdateChecker> updateChecker_;
     std::unordered_map<std::wstring, MediaMetadata> metadataCache_;
     std::vector<LrcLine> lyrics_;
@@ -397,6 +414,17 @@ private:
     // 歌词窗口内嵌编辑器。
     HWND lyricsEditor_ = nullptr;
     std::wstring lyricsEditorPath_;
+
+    // 手动搜索歌词窗口与最近一次候选结果。
+    HWND lyricsSearchDialog_ = nullptr;
+    HWND lyricsSearchEdit_ = nullptr;
+    HWND lyricsSearchList_ = nullptr;
+    // 候选按与当前歌曲的匹配度排序，第一项即最匹配结果。
+    std::vector<OnlineLyricsCandidate> lyricsSearchCandidates_;
+    std::wstring lyricsSearchQuery_;
+    // 正在尝试的候选下标，以及本次已自动跳过的数量。
+    int lyricsSearchAttemptIndex_ = -1;
+    int lyricsSearchAutoSkip_ = 0;
 };
 
 } // namespace lockking

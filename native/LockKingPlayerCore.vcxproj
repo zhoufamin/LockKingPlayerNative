@@ -67,6 +67,7 @@
     <ClInclude Include="MainWindow.h" />
     <ClInclude Include="MediaEnginePlayer.h" />
     <ClInclude Include="MediaLibrary.h" />
+    <ClInclude Include="OnlineLyrics.h" />
     <ClInclude Include="Playlist.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="SettingsDialog.h" />
@@ -83,6 +84,7 @@
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="MediaEnginePlayer.cpp" />
     <ClCompile Include="MediaLibrary.cpp" />
+    <ClCompile Include="OnlineLyrics.cpp" />
     <ClCompile Include="Playlist.cpp" />
     <ClCompile Include="SettingsDialog.cpp" />
     <ClCompile Include="SettingsStore.cpp" />

@@ -31,7 +31,7 @@ BEGIN
     LTEXT           "经典本地音乐播放器", -1, 56, 33, 178, 12
     LTEXT           "开锁哥17787860873是一款轻巧实用的本地音乐播放器，支持多种音频格式、播放列表、歌词显示、频谱、均衡器和迷你模式，为您提供简洁流畅的音乐播放体验。",
                     -1, 14, 57, 222, 42
-    LTEXT           "软件版本：1.0.6.0", -1, 14, 109, 220, 12
+    LTEXT           "软件版本：1.0.8.0", -1, 14, 109, 220, 12
     LTEXT           "作者：周师", -1, 14, 127, 220, 12
     LTEXT           "QQ：471623454", -1, 14, 145, 220, 12
     CONTROL         "邮箱：zsfks@qq.com", IDC_ABOUT_EMAIL, "Static",
@@ -74,6 +74,20 @@ BEGIN
     COMBOBOX        IDC_SEARCH_TEXT, 6, 2, 88, 80, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "标记全部", IDC_SEARCH_ALL, 96, 1, 38, 13
     LTEXT           "提示：输入关键字即可快速定位", IDC_SEARCH_HINT, 6, 15, 128, 10
+END
+
+IDD_LYRICS_SEARCH_DIALOG DIALOGEX 0, 0, 300, 206
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "搜索歌词"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT           "歌曲名或歌手：", -1, 10, 10, 80, 10
+    EDITTEXT        IDC_LYRICS_SEARCH_TEXT, 10, 22, 214, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON      "搜索", IDC_LYRICS_SEARCH_GO, 230, 21, 60, 16
+    CONTROL         "", IDC_LYRICS_SEARCH_LIST, "ListBox", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_DISABLENOSCROLL | WS_VSCROLL | WS_TABSTOP, 10, 44, 280, 118
+    LTEXT           "输入关键字后点击「搜索」", IDC_LYRICS_SEARCH_STATUS, 10, 168, 280, 10
+    DEFPUSHBUTTON   "使用此歌词", IDOK, 166, 182, 74, 18
+    PUSHBUTTON      "取消", IDCANCEL, 246, 182, 44, 18
 END
 
 IDD_SETTINGS_DIALOG DIALOGEX 0, 0, 330, 264
@@ -166,8 +180,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,6,0
- PRODUCTVERSION 1,0,6,0
+ FILEVERSION 1,0,8,0
+ PRODUCTVERSION 1,0,8,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -180,11 +194,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "周师开锁服务部"
             VALUE "FileDescription", "开锁哥17787860873 音乐播放器"
-            VALUE "FileVersion", "1.0.6.0"
+            VALUE "FileVersion", "1.0.8.0"
             VALUE "InternalName", "开锁哥17787860873"
             VALUE "OriginalFilename", "开锁哥17787860873.exe"
             VALUE "ProductName", "开锁哥17787860873"
-            VALUE "ProductVersion", "1.0.6.0"
+            VALUE "ProductVersion", "1.0.8.0"
         END
     END
     BLOCK "VarFileInfo"

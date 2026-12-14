@@ -299,12 +299,13 @@ std::wstring LrcPathForTrack(const std::wstring& audioPath) {
 }
 
 std::vector<LrcLine> LoadForTrack(const std::wstring& audioPath) {
+    return audioPath.empty() ? std::vector<LrcLine>{} : LoadFile(LrcPathForTrack(audioPath));
+}
+
+std::vector<LrcLine> LoadFile(const std::wstring& lrcPath) {
     try {
-        if (audioPath.empty()) {
-            return {};
-        }
         std::vector<char> bytes;
-        if (!ReadFileBytes(LrcPathForTrack(audioPath), bytes)) {
+        if (!ReadFileBytes(lrcPath, bytes)) {
             return {};
         }
         std::wstring content;
@@ -312,7 +313,14 @@ std::vector<LrcLine> LoadForTrack(const std::wstring& audioPath) {
             !DecodeGb18030(bytes.data(), bytes.size(), content)) {
             return {};
         }
+        return Parse(content);
+    } catch (...) {
+        return {};
+    }
+}
 
+std::vector<LrcLine> Parse(const std::wstring& content) {
+    try {
         int offset = 0;
         TryFindOffset(content, offset);
         std::vector<LrcLine> lines;
