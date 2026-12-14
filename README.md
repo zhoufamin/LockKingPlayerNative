@@ -37,7 +37,10 @@ msbuild .\native\LockKingPlayerNative.vcxproj /m /p:Configuration=Release /p:Pla
 
 ## 隐私
 
-播放器不会向网络系统传输个人信息。设置和播放列表仅保存在本机；仅在用户主动使用“搜索在线歌词”时，将歌名与歌手关键词发送至第三方公开歌词接口，官网和邮箱仅在用户主动点击时调用系统程序打开。隐私说明：https://zhoufamin.github.io/zhou/privacy
+播放器不会向网络系统传输个人信息。设置和播放列表仅保存在本机；仅在用户主动使用“搜索在线歌词”时，将歌名与歌手关键词发送至第三方公开歌词接口，官网和邮箱仅在用户主动点击时调用系统程序打开。
+
+隐私政策：https://zhoufamin.github.io/LockKingPlayerNative/privacy.html
+用户协议：https://zhoufamin.github.io/LockKingPlayerNative/terms.html
 
 ## 第三方组件
 
